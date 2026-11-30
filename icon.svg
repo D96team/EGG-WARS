@@ -1,0 +1,29 @@
+<svg width="128" height="128" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <rect width="128" height="128" fill="#9dbecd"/>
+  <rect x="0" y="104" width="128" height="24" fill="#cbbd94"/>
+  <!-- 尾巴 -->
+  <rect x="24" y="56" width="18" height="26" fill="#f8f3e6" stroke="#cdc4ac" stroke-width="2"/>
+  <!-- 身体 -->
+  <rect x="38" y="52" width="52" height="44" fill="#f8f3e6" stroke="#cdc4ac" stroke-width="2"/>
+  <!-- 翅膀 -->
+  <rect x="44" y="60" width="14" height="26" fill="#efe8d4" stroke="#cdc4ac" stroke-width="2"/>
+  <!-- 脖子 -->
+  <rect x="70" y="34" width="16" height="24" fill="#fdfaf0" stroke="#d9d0ba" stroke-width="2"/>
+  <!-- 头 -->
+  <rect x="64" y="16" width="34" height="30" fill="#fdfaf0" stroke="#d9d0ba" stroke-width="2"/>
+  <!-- 鸡冠 -->
+  <rect x="72" y="6" width="8" height="12" fill="#cf3b2f"/>
+  <rect x="82" y="4" width="8" height="14" fill="#cf3b2f"/>
+  <rect x="92" y="6" width="8" height="12" fill="#cf3b2f"/>
+  <!-- 喙 -->
+  <rect x="96" y="28" width="16" height="10" fill="#e89a34"/>
+  <!-- 肉垂 -->
+  <rect x="88" y="44" width="8" height="12" fill="#cf3b2f"/>
+  <!-- 眼睛 -->
+  <rect x="86" y="24" width="6" height="6" fill="#191919"/>
+  <!-- 腿 -->
+  <rect x="50" y="96" width="6" height="14" fill="#d8862c"/>
+  <rect x="72" y="96" width="6" height="14" fill="#d8862c"/>
+  <rect x="44" y="108" width="16" height="5" fill="#d8862c"/>
+  <rect x="68" y="108" width="16" height="5" fill="#d8862c"/>
+</svg>

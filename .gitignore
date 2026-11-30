@@ -1,0 +1,20 @@
+# Godot 4 编辑器缓存（可重新生成，不要提交）
+.godot/
+
+# 导出产物
+build/
+*.exe
+*.pck
+*.zip
+
+# 临时脚本与日志
+*.bak
+*.bak.*
+run_log.txt
+u.txt
+*.log
+
+# 系统杂项
+Thumbs.db
+desktop.ini
+.DS_Store
