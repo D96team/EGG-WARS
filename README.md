@@ -95,6 +95,29 @@ Esc 打开设置页，游戏暂停并释放鼠标；改动即时生效，关闭�
 
 改完代码必须重跑自测，再考虑导出，详见 `HANDOFF-NEXT.md` 的验收清单。
 
+### Git 工作流（2–3 人团队）
+
+用 GitHub Flow：一个长期分支 `main`，功能走短分支 + PR，不上 Git Flow，不建 `develop`。
+
+- `main` 保持可运行，**不直接 push**，所有改动走 PR。GitHub 上给 `main` 开分支保护：require PR + 至少 1 人 approve；合并方式只留 **Squash and merge**（一个 PR 一个提交）。
+- 从最新的 `main` 开分支，名字带作者避免撞名：`feature/<名字>-<简述>`、`fix/<名字>-<简述>`、`chore/<名字>-<简述>`。
+- 分支活超过一天就 `git rebase main` 一次，少攒冲突。
+- 提交前跑自测（`--auto` + `gen_test.gd`），PR 描述里写清改了什么、自测结果、影响范围。
+- 队友 approve 后在 GitHub 点 Squash merge，删掉远端分支；本地 `git pull` 同步。
+- 到可发布节点打 tag，如 `v0.1.0`。
+
+```bash
+git switch main && git pull
+git switch -c feature/splinchi-mcp        # 名字换成自己的
+# 开发、跑自测
+git push -u origin feature/splinchi-mcp
+# 到 GitHub 发 PR → 队友 approve → Squash and merge → 删远端分支
+git switch main && git pull
+git tag -a v0.1.0 -m "首个可玩版本" && git push --tags
+```
+
+**Godot 合并注意**：`project.godot` 会被编辑器自动重写（丢注释、删默认值键），两人同时改必冲突，以手工维护的那份为准，别无脑接受一方；`.tscn` 场景文件同一时间只让一人改，否则节点树会互相覆盖。
+
 ---
 
 ## 6. 测试（不抢鼠标）
