@@ -44,6 +44,7 @@ func _run() -> void:
 	var still_in_tree: bool = is_instance_valid(p) and p.is_inside_tree()
 	print("[R2] 满栏捡蛋 · 是否还在 pickups=%s · 节点还在场景里=%s · 还能过 tick 再捡=%s" % [
 		str(still_listed), str(still_in_tree), str(not p.picked)])
+	var ok := after == 11 and still_listed and still_in_tree and not bool(p.picked)
 	p.queue_free()
 
 	# ---- 3. Boss 咬死鸡，玩家的账 ----
@@ -66,5 +67,7 @@ func _run() -> void:
 	print("[R2] Boss 咬死鸡 · 鸡活=%s · 玩家金币 %d→%d · 分数 %d→%d（Boss 吃鸡不该给玩家记分）" % [
 		str(chicken.alive), coin0, m.coins, score0, m.score])
 
+	ok = ok and not chicken.alive and m.score == score0 and m.coins == coin0
 	m._clear_all()
-	quit()
+	print("[R2] ", "PASS" if ok else "FAIL")
+	preload("res://scripts/check_exit.gd").finish(self, m, 0 if ok else 1)

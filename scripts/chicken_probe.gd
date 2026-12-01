@@ -119,6 +119,9 @@ func _case_a(C) -> bool:
 ## B. 从 14 条暗巷的巷底走出来
 func _case_b(C) -> bool:
 	_clear()
+	# 这个用例横跨所有房间，先解锁路线。关门阻挡由 door_egg_probe 覆盖。
+	for door in w.doors:
+		w.open_door(door)
 	target.position = _open(25, 27)                    # 广场里一块空地
 	for n: Vector3 in w.alley_nests:
 		_mk(C, n)

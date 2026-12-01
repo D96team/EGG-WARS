@@ -425,7 +425,7 @@ func tick(delta: float) -> void:
 		_body.scale = _body.scale.lerp(Vector3(1.02, 0.97, 1.12), minf(1.0, delta * 14.0))
 		# 冲刺撞击：撞到玩家额外一下，不占咬的冷却
 		if not _dash_hit and player != null and player.get("alive") != false:
-			if global_position.distance_to(player.global_position) < 2.3:
+			if global_position.distance_to(player.global_position) < 2.3 and world.visible_from(position, player.global_position):
 				_dash_hit = true
 				player.hurt(CHARGE_HIT, global_position)
 				if host != null and host.has_method("_boss_dash_hit"):
@@ -490,7 +490,7 @@ func tick(delta: float) -> void:
 		rotation.y += diff * minf(1.0, delta * 7.0)
 
 	# ---- 咬：玩家扣血；鸡直接打，打死了就地吃掉回血
-	if _target != null and _bite_cd <= 0.0 and d <= BITE_RANGE:
+	if _target != null and _bite_cd <= 0.0 and d <= BITE_RANGE and world.visible_from(position, _target.global_position):
 		_bite_cd = BITE_CD
 		_bite(_target, dir)
 
@@ -547,8 +547,9 @@ func _bite(t, dir: Vector3) -> void:
 	var tw := create_tween()
 	tw.tween_property(_jaw, "rotation:x", 0.62, 0.07)
 	tw.tween_property(_jaw, "rotation:x", JAW_REST, 0.18)
-	var lunge := dir * 0.30
-	position += lunge
+	var forward := position + dir * 0.30
+	if not _blocked(forward.x, forward.z):
+		position = forward
 
 	if t == player:
 		player.hurt(BITE_PLAYER, global_position)
@@ -569,6 +570,8 @@ func _eat(dir: Vector3) -> void:
 	hp += heal
 	_chew = CHEW_TIME
 	_body.position.y = 0.02
-	position += dir * 0.12
+	var forward := position + dir * 0.12
+	if not _blocked(forward.x, forward.z):
+		position = forward
 	if host != null and host.has_method("_boss_ate"):
 		host._boss_ate(self, heal)

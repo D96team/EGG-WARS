@@ -8,15 +8,15 @@
 
 ## 1. 运行与导出
 
-```bash
-GODOT="E:/SteamLibrary/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"
+```powershell
+# 从工程根目录运行。Godot 已加入 PATH 时可直接使用 godot。
+$Godot = (Get-Command godot).Source   # 或填写本机 Godot 4.7.2 可执行文件的完整路径
+& $Godot --headless --path . --import
+& $Godot --path .
 
-# 开发时：用编辑器打开工程目录，按 F5（默认窗口模式）
-"$GODOT" --path "E:/eggswar/EGG-WARS"
-
-# 导出 Windows 版（产物写到 build/，当前仓库里没有预置 exe）
-"$GODOT" --headless --path "E:/eggswar/EGG-WARS" \
-  --export-release "Windows Desktop" "build/EGG-WARS.exe"
+# 安装对应版本的导出模板后打包
+New-Item -ItemType Directory -Force build | Out-Null
+& $Godot --headless --path . --export-release "Windows Desktop" build/EGG-WARS.exe
 ```
 
 ---
@@ -122,23 +122,30 @@ git tag -a v0.1.0 -m "首个可玩版本" && git push --tags
 
 ## 6. 测试（不抢鼠标）
 
-```bash
-GODOT="E:/SteamLibrary/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"
-cd "E:/eggswar/EGG-WARS"
+```powershell
+# 沿用第 1 节的 $Godot，在工程根目录运行（Python 3）
+python tools/run_checks.py --godot $Godot
 
-# 全量自动测试（无窗口；跑到日志出现「全部测试通过」即可）
-"$GODOT" --headless --path . --quit-after 16000 -- --auto
-
-# 地图 / 寻路 / 鸡窝连通性断言
-"$GODOT" --headless --path . --script res://scripts/gen_test.gd
-
-# 需要看画面时用固定帧率采景；--write-movie 会自动放开鼠标
-"$GODOT" --path . --write-movie "shot/s.png" --fixed-fps 30 --quit-after 200 -- --demo
+# Windows 成品采样：1280×720，空广场、64 只鸡、Boss 与两只宠物
+# 每组预热 3 秒、采样 60 秒，重复三次。汇总取三次 P95 的中位数。
+& ./build/EGG-WARS.exe --resolution 1280x720 --windowed --log-file build/benchmark.log -- --benchmark
 ```
 
 测试入口默认不会锁定鼠标：`--auto`、`--demo`、`--write-movie` 自动放开指针；手动带窗口调试可加 `--no-capture` 或设环境变量 `EGG_WARS_NO_CAPTURE=1`（只认 `1/true/yes/on`）。正式游玩不带这些开关时仍然锁鼠标。
 
 验收"鼠标没被抓走"时加上 `--fixed-fps 30 --verify-capture`，日志每秒一条 `[CAPTURE] mouse_mode=VISIBLE ...`；不带 `--fixed-fps` 时 `--quit-after` 的帧数与日志条数对不上。
+
+### Windows 成品性能复测（2026-12-01）
+
+RTX 4060 Laptop GPU，1280×720，GL Compatibility。每个场景预热 3 秒后采样 60 秒，共三轮。下表为三轮 P95 帧时间的中位数，单位为毫秒，越低越流畅。首轮使用已接入石门与召唤修复的开发版。
+
+| 场景 | 首轮导出 | 最终导出 |
+|---|---:|---:|
+| 空广场 | 7.61 | 7.53 |
+| 64 只鸡追击 | 18.61 | 10.28 |
+| Boss 与两只宠物 | 7.69 | 7.65 |
+
+满场追击时，鸡的移动和推挤现在按身体覆盖的网格查询碰撞，遇到暗巷与门洞时再检查实体边界。20 万处固定采样位置的新旧碰撞结果一致。本机满场 P95 降低约 45%。使用其他显卡、分辨率或电源模式时，可用上面的命令建立各自的基线。
 
 ### MCP（可选）
 

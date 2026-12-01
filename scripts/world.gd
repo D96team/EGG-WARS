@@ -105,13 +105,14 @@ var _shop_skull_yaw := 0.0
 ## 由 set_shop_prices() 在建图之前推进来 —— 一张价签和扣钱永远用同一个数。
 var shop_prices := {"pan": 50, "boss_egg": 150}
 var dist := PackedInt32Array()           # BFS 距离场（格子数），-1 = 不可达
+var flow_cell := Vector2i(-1, -1)
 var flow_target := Vector3.ZERO          # 上一帧流场的目标（鸡在暗巷里时要朝它走）
 var _rng := RandomNumberGenerator.new()
 
 var _cell_scale := {}                    # Vector2i -> Vector3，墙模块的缩放（矮墙 / 瓦砾）
 var _no_wall := {}                       # Vector2i -> true，占格但用自定义几何（喷泉）
 var _nest_set := {}                      # Vector2i -> true，鸡窝格：装饰不许占
-var _door_cells := {}                    # Vector2i -> true，有门扇的走廊格：吊灯别挂这儿
+var _door_cells := {}                    # 门洞格 -> 石门，同时用于寻路、碰撞和灯具布局
 var _wall_vcount := 0                    # 铺墙面时已写入的顶点数（SurfaceTool 没有 get_vertex_count）
 var _lamp_parts: Array = []              # 灯条几何，最后合成一个网格
 
@@ -448,6 +449,8 @@ func _build_alley_geometry() -> void:
 		cs.shape = shape
 		cs.position = base + dir_s * (ALLEY_W * 0.5) + dir_t * (-ALLEY_W * 0.5)
 		body.add_child(cs)
+		var corner := Vector2(cs.position.x - core, cs.position.z - core)
+		a["solid_rect"] = Rect2(corner, Vector2.ONE * core * 2.0)
 
 		# 巷底暖光：从巷口漏出来的一点光，是玩家发现这条缝的唯一线索
 		var lamp := OmniLight3D.new()
@@ -938,7 +941,7 @@ func _wall_material() -> Material:
 	# 看上去就是"半透明的"。石头不该有镜面反射。
 	mat.roughness = 1.0
 	mat.metallic = 0.0
-	mat.specular = 0.0
+	mat.metallic_specular = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -2008,6 +2011,7 @@ func _build_nest_huts() -> void:
 func _build_doors() -> void:
 	doors.clear()
 	_door_cells.clear()
+	flow_cell = Vector2i(-1, -1)
 	for cr: Rect2i in CORRIDORS:
 		var x0: int = cr.position.x
 		var z0: int = cr.position.y
@@ -2051,7 +2055,7 @@ func _build_doors() -> void:
 			out = out.normalized()
 		_make_door(pick["c"], pick["axis"], pick["w"], out)
 		for cell in pick["cells"]:
-			_door_cells[cell] = true
+			_door_cells[cell] = doors.back()
 	print("[WORLD] 石门 %d 扇 · 鸡窝 %d 个（棚下 %d · 巷底 %d）· 拐角暗巷 %d 条" % [
 		doors.size(), nest_cells.size() + alley_nests.size(),
 		nest_cells.size(), alley_nests.size(), alley_cells.size()])
@@ -2197,7 +2201,8 @@ func _make_door(cc: Vector2, axis: Vector3, width: float, out: Vector3) -> void:
 	body.collision_mask = 0
 	var cs := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(width, DOOR_H, 1.1)
+	const THICKNESS := 1.1
+	shape.size = Vector3(width, DOOR_H, THICKNESS)
 	cs.shape = shape
 	cs.position = Vector3(0.0, DOOR_H * 0.5, 0.0)
 	body.add_child(cs)
@@ -2237,14 +2242,18 @@ func _make_door(cc: Vector2, axis: Vector3, width: float, out: Vector3) -> void:
 	back.shadow_enabled = false
 	root.add_child(back)
 
+	var half_extents := axis * width * 0.5 + Vector3(axis.z, 0, axis.x) * THICKNESS * 0.5
+	half_extents.y = DOOR_H * 0.5
+	var bounds := AABB(Vector3(p.x, half_extents.y, p.y) - half_extents, half_extents * 2.0)
 	doors.append({
+		"bounds": bounds,
 		"center": Vector3(p.x, 0.0, p.y), "axis": axis, "width": width,
 		"opened": false, "leaves": leaves, "shape": cs, "lamp": lamp,
 	})
 
 
 ## 离玩家最近的一扇「还没开」的门。距离按门洞线段算，站在门边任何位置都不会漏提示。
-func nearest_door(pos: Vector3, max_dist: float) -> Dictionary:
+func nearest_door(pos: Vector3, max_dist: float, require_sight := false) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d: float = max_dist * max_dist
 	for d in doors:
@@ -2256,10 +2265,21 @@ func nearest_door(pos: Vector3, max_dist: float) -> Dictionary:
 		var along: float = clampf(rel.dot(ax), -float(d["width"]) * 0.5, float(d["width"]) * 0.5)
 		var off := rel - ax * along
 		var dd: float = off.length_squared()
-		if dd < best_d:
+		if dd < best_d and (not require_sight or _can_reach_door(pos, c + ax * along, d)):
 			best_d = dd
 			best = d
 	return best
+
+
+## 从玩家胸口检查最近的门面。射线遇到目标门本身也算可交互。
+func _can_reach_door(pos: Vector3, point: Vector3, door: Dictionary) -> bool:
+	var start := pos + Vector3.UP
+	var end := point + Vector3.UP
+	if not visible_from(start, end, door):
+		return false
+	var query := PhysicsRayQueryParameters3D.create(start, end, WALL_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.is_empty() or hit.collider == door.shape.get_parent()
 
 
 ## 开门：门扇沿 local X 向两侧滑进墙里，碰撞立刻关掉，之后随便进出
@@ -2267,6 +2287,8 @@ func open_door(d: Dictionary) -> bool:
 	if d.is_empty() or d["opened"]:
 		return false
 	d["opened"] = true
+	flow_cell = Vector2i(-1, -1)
+	compute_flow(flow_target)
 	var cs: CollisionShape3D = d["shape"]
 	if cs != null and is_instance_valid(cs):
 		cs.set_deferred("disabled", true)
@@ -2333,6 +2355,8 @@ func reset_state() -> void:
 		if lamp != null and is_instance_valid(lamp):
 			lamp.light_energy = 7.0
 
+	flow_cell = Vector2i(-1, -1)
+	compute_flow(spawn_point())
 	_shop_skull_yaw = 0.0
 	if shop_skull != null and is_instance_valid(shop_skull):
 		shop_skull.rotation = Vector3.ZERO
@@ -2443,18 +2467,31 @@ func spawn_point() -> Vector3:
 
 
 # ---------------------------------------------------------------- 寻路
-## 以 target 为中心做 BFS，填满 dist（每格到目标的步数）
+func _flow_blocked(x: int, z: int) -> bool:
+	var door = _door_cells.get(Vector2i(x, z))
+	return is_wall(x, z) or (door != null and not door.opened)
+
+
+## 门扇位于格心。目标贴门站立时，从玩家所在一侧开始寻路。
 func compute_flow(target: Vector3) -> void:
 	var t := world_to_cell(target)
+	var door = _door_cells.get(t)
+	if door != null and not door.opened:
+		var normal := Vector3.UP.cross(door.axis)
+		var side := signf(normal.dot(target - Vector3(door.center)))
+		t += Vector2i(roundi(normal.x * side), roundi(normal.z * side))
 	if not _inb(t.x, t.y):
 		return
-	if is_wall(t.x, t.y):
+	if _flow_blocked(t.x, t.y):
 		# 玩家站在喷泉 / 柱子这类实心格上时不能直接放弃：早退会让 dist 全停在 -1，
 		# 场上所有鸡都退回「原地晃动」（就是玩家看到的「鸡不动」）。就近挪到空地格再算。
 		t = _nearest_open_cell(t)
 		if t.x < 0:
 			return
 	flow_target = target
+	if t == flow_cell:
+		return
+	flow_cell = t
 	dist.fill(-1)
 	var head := 0
 	var queue: Array[Vector2i] = [t]
@@ -2466,7 +2503,7 @@ func compute_flow(target: Vector3) -> void:
 		for step in DIRS4:
 			var nx: int = c.x + step.x
 			var nz: int = c.y + step.y
-			if not _inb(nx, nz) or is_wall(nx, nz):
+			if not _inb(nx, nz) or _flow_blocked(nx, nz):
 				continue
 			if dist[_idx(nx, nz)] != -1:
 				continue
@@ -2476,7 +2513,7 @@ func compute_flow(target: Vector3) -> void:
 
 ## 离 c 最近的开敞格（螺旋搜索，最多 4 圈）。找不到返回 (-1,-1)
 func _nearest_open_cell(c: Vector2i) -> Vector2i:
-	if not is_wall(c.x, c.y):
+	if not _flow_blocked(c.x, c.y):
 		return c
 	for r in range(1, 5):
 		var best := Vector2i(-1, -1)
@@ -2486,7 +2523,7 @@ func _nearest_open_cell(c: Vector2i) -> Vector2i:
 				if absi(dx) != r and absi(dz) != r:
 					continue                     # 只看这一圈
 				var nc: Vector2i = c + Vector2i(dx, dz)
-				if not _inb(nc.x, nc.y) or is_wall(nc.x, nc.y):
+				if not _inb(nc.x, nc.y) or _flow_blocked(nc.x, nc.y):
 					continue
 				var d := float(dx * dx + dz * dz)
 				if d < best_d:
@@ -2514,7 +2551,7 @@ func flow_dir(pos: Vector3) -> Vector3:
 			continue
 		# 斜向不切角
 		if step.x != 0 and step.y != 0:
-			if is_wall(c.x + step.x, c.y) or is_wall(c.x, c.y + step.y):
+			if _flow_blocked(c.x + step.x, c.y) or _flow_blocked(c.x, c.y + step.y):
 				continue
 		var d := dist[_idx(nx, nz)]
 		if d >= 0 and d < best_d:
@@ -2602,10 +2639,37 @@ func alley_route_point(cell: Vector2i, from: Vector3, near: Vector3) -> Vector3:
 	return _alley_point_st(cell, mid_s, clampf(sn.y, lo, hi))
 
 
+## 鸡的水平占地为正方形。通常只覆盖一个空地格，靠墙时至多检查四格。
+## 暗巷内芯与关闭门扇使用创建碰撞体时保存的边界。
+func footprint_blocked(x: float, z: float, radius: float) -> bool:
+	var min_x := roundi((x - radius) / CELL + HALF_F)
+	var max_x := roundi((x + radius) / CELL + HALF_F)
+	var min_z := roundi((z - radius) / CELL + HALF_F)
+	var max_z := roundi((z + radius) / CELL + HALF_F)
+	for gz in range(min_z, max_z + 1):
+		for gx in range(min_x, max_x + 1):
+			if is_wall(gx, gz):
+				return true
+			var cell := Vector2i(gx, gz)
+			if alley_mask[_idx(gx, gz)]:
+				var core: Rect2 = alley_cells[cell]["solid_rect"]
+				if core.grow(radius).has_point(Vector2(x, z)):
+					return true
+			var door = _door_cells.get(cell)
+			if door != null and not door.opened:
+				var bounds: AABB = door.bounds
+				if bounds.grow(radius).has_point(Vector3(x, 0.0, z)):
+					return true
+	return false
+
+
 ## 世界坐标是不是实心。巷格在 grid 上算「可通行」（不然巷里的鸡走不出来），
 ## 但几何上只有一条 2.2 米宽的 L 形缝，剩下的都是石头 —— 碰撞判定不能只看 grid。
 func point_solid(p: Vector3) -> bool:
 	var c := world_to_cell(p)
+	var door = _door_cells.get(c)
+	if door != null and not door.opened and door.bounds.has_point(p):
+		return true
 	if is_wall(c.x, c.y):
 		return true
 	if alley_mask[_idx(c.x, c.y)] == 1 and not _in_alley_tunnel(c, p):
@@ -2614,7 +2678,10 @@ func point_solid(p: Vector3) -> bool:
 
 
 ## 两个世界坐标之间有没有墙挡着（沿格子走 DDA，够用）
-func visible_from(a: Vector3, b: Vector3) -> bool:
+func visible_from(a: Vector3, b: Vector3, ignore_door: Dictionary = {}) -> bool:
+	for door in doors:
+		if not door.opened and not is_same(door, ignore_door) and door.bounds.intersects_segment(a, b) != null:
+			return false
 	var dir := Vector3(b.x - a.x, 0.0, b.z - a.z)
 	var length := dir.length()
 	if length < 0.01:

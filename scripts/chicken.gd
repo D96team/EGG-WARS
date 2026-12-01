@@ -267,16 +267,7 @@ func take_damage(amount: int) -> bool:
 
 
 func is_blocked(x: float, z: float, r: float) -> bool:
-	# 四角 + 四边中点。只测四角时，斜着贴墙的鸡会有一半身体插进石头里。
-	# 判定用 world.point_solid() 而不是 grid：暗巷格在 grid 上算空地，
-	# 但几何上中间是块 2.9×2.9 的实心内芯。
-	for ox: float in [-r, 0.0, r]:
-		for oz: float in [-r, 0.0, r]:
-			if ox == 0.0 and oz == 0.0:
-				continue
-			if world.point_solid(Vector3(x + ox, 0.0, z + oz)):
-				return true
-	return false
+	return world.footprint_blocked(x, z, r)
 
 
 ## 被同伴推进墙里之后必须能自己出来：一旦陷在石头里，四个方向全都是 blocked，
@@ -453,7 +444,7 @@ func physics_tick(delta: float, eating_speed_zero: bool = false) -> void:
 
 	# 攻击玩家：迷你鸡够得着的距离和造成的伤害都按体型缩，不然一只 25 厘米的小鸡
 	# 隔着 1.18 米啄你 7 点血，看着很荒谬
-	if d < ATK_RANGE * sc and atk_cd <= 0.0 and eat_target == null:
+	if d < ATK_RANGE * sc and atk_cd <= 0.0 and eat_target == null and world.visible_from(position, ppos):
 		atk_cd = ATK_CD
 		peck = 0.45
 		player.hurt(maxi(1, int(round(ATK_DMG * sc))), global_position)

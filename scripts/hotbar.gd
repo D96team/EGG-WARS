@@ -45,7 +45,11 @@ func setup(p_font: Font) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	custom_minimum_size = Vector2(BAR_W, BAR_H)
 	size = Vector2(BAR_W, BAR_H)
-	position = Vector2((1280.0 - BAR_W) * 0.5, 720.0 - BAR_H - 14.0)
+	set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	offset_left = -BAR_W * 0.5
+	offset_right = BAR_W * 0.5
+	offset_top = -BAR_H - 14.0
+	offset_bottom = -14.0
 
 
 ## 每帧由 main 调用：只在真的变了才重画，避免白白刷 60 次/秒

@@ -27,8 +27,7 @@ var _last := -1.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
-	size = get_viewport_rect().size
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 ## 由 main.gd 每帧调用。变化很小就跳过重绘，省一次 draw。
