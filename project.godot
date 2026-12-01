@@ -1,4 +1,11 @@
-; EGG WARS · 鸡窝迷宫 —— Godot 4.7 工程配置
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
@@ -14,18 +21,6 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 
-[physics]
-
-common/physics_ticks_per_second=60
-
-[rendering]
-
-textures/default_filters/anisotropic_filtering_level=4
-
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
-anti_aliasing/quality/msaa_3d=2
-
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg")
@@ -33,3 +28,10 @@ enabled=PackedStringArray("res://addons/godot_mcp/plugin.cfg")
 [godot_mcp]
 
 server_port=9085
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/anisotropic_filtering_level=4
+anti_aliasing/quality/msaa_3d=2

@@ -11,6 +11,10 @@ var _entered := false
 
 
 func _initialize() -> void:
+	_setup.call_deferred()
+
+
+func _setup() -> void:
 	var wscr: GDScript = load("res://scripts/world.gd")
 	_world = wscr.new()
 	root.add_child(_world)
@@ -62,4 +66,4 @@ func _run() -> void:
 	print("[P] 是否穿过喷泉：%s" % ("是（有问题）" if _entered else "否"))
 	print("[P] 玩家血量 %d（应 < 100，说明会咬人）" % _player.hp)
 	print("[P] 结论：%s" % ("通过" if (not _entered and near < 4.0 and _player.hp < 100) else "有问题"))
-	quit()
+	quit(0 if not _entered and near < 4.0 and _player.hp < 100 else 1)

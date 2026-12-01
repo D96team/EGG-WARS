@@ -325,6 +325,8 @@ func tick(delta: float) -> void:
 func _bite(c, dir: Vector3) -> void:
 	_bite_cd = ATK_INTERVAL
 	_snap = 0.16
-	position += dir * 0.16
+	var forward := position + dir * 0.16
+	if not _blocked(forward.x, forward.z):
+		position = forward
 	if host != null and host.has_method("_pet_bite"):
 		host._pet_bite(c, ATK_DMG, dir)

@@ -40,6 +40,7 @@ func _run() -> void:
 	for it in m.world.shop_items:
 		if String(it["kind"]) == "pan":
 			pan_sold = bool(it["sold"])
+	var pan_now: bool = m.has_pan
 	var oven_now: bool = m.world.oven != null and is_instance_valid(m.world.oven)
 	var door_now: bool = bool(m.world.doors[0]["opened"])
 
@@ -59,11 +60,11 @@ func _run() -> void:
 	print("[R] 第二局炉子可用 = %s" % str(ok_oven))
 
 	var bad := 0
-	if oven_now and not m.has_pan:
+	if pan_now or oven_now or not bought or not door_after or not oven_after_buy or not bought2:
 		bad += 1
 	if pan_sold:
 		bad += 1
 	if door_now:
 		bad += 1
 	print("[R] 结论：%s（问题计数 %d）" % ["状态没重置，重开后残留上一局进度" if bad > 0 else "通过", bad])
-	quit()
+	preload("res://scripts/check_exit.gd").finish(self, m, 0 if bad == 0 else 1)

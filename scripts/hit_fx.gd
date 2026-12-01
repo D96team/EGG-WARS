@@ -32,8 +32,7 @@ var slash_calls := 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
-	size = get_viewport_rect().size     # 只靠 anchors 时第一帧 size 还是 (0,0)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 ## 命中标记（三角洲行动 / COD 式的四条斜线 X 形）

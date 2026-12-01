@@ -220,8 +220,8 @@ func _build_control(p: VBoxContainer) -> void:
 
 	var keys := Label.new()
 	keys.text = "WASD 移动    Shift 冲刺    空格 跳跃\n" \
-		+ "左键 射击/挥刀    R 换弹    F 拾取\n" \
-		+ "E 吃蛋    1 / 2 或滚轮 切枪    M 静音    Esc 设置"
+		+ "左键 射击/挥刀    R 换弹\n" \
+		+ "1–4 / 滚轮 选格    Q 使用手中物品    E 吃蛋\nF 开门、买货、烹饪或拾取    M 静音    Esc 设置"
 	keys.modulate = Color(1, 1, 1, 0.62)
 	keys.add_theme_font_size_override("font_size", 17)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
