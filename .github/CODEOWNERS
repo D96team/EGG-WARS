@@ -1,0 +1,6 @@
+# 默认两位都是 owner，任一 PR 至少一位 approve 即可合并
+* @splinchi-d96 @XiuShuai666
+
+# Godot 工程文件容易冲突，改动时务必知会对方
+/project.godot @splinchi-d96 @XiuShuai666
+/*.tscn @splinchi-d96 @XiuShuai666
