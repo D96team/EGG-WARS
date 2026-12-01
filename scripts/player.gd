@@ -67,7 +67,9 @@ func _ready() -> void:
 	camera.position = Vector3(0, EYE, 0)
 	camera.fov = fov
 	camera.near = 0.05
-	camera.far = 200.0
+	# 地图 260 米见方，远裁剪从 200 放宽到 320（边长 + 余量）：长走廊、广场对角都不会再
+	# 在远处被硬切掉一块。天空球半径必须小于这个值（见 main.gd SKY_SPHERE_RADIUS）。
+	camera.far = 320.0
 	add_child(camera)
 
 

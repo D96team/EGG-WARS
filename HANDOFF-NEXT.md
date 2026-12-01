@@ -112,7 +112,7 @@ Godot 4.7.2 体素肉鸽 FPS。8 房间 + 暗巷 + 鸡窝地图已完成；体�
 - [x] **满栏溢出**：煎蛋先入物品栏；栏满码桌（≤9，`TABLE_CAP`）；两处都满时**先算容量再动手**，拒绝且不消耗生蛋；腾出格子后在炉边按 F 先取回桌上的煎蛋
 - [x] **重开复位**：`world.reset_state()` 调 `table_clear()`；`_clear_all()` 也清一遍（`table_add` 有槽位保护，不会越界）
 - [x] `--shop` 新增 2 组用例（满栏连煎 10 次 → 桌上 9、生蛋只少 9；腾格后取回 9 个），全过；`gen_test` / `chicken_probe` / `--auto` / `boss_probe` / `review_probe` 全过
-- [x] 采景目检通过：煎蛋桌 3×3 码放整齐不穿模（`preview-fried-table.png`）、HUD 第 4 格煎蛋图标与 ×4 角标清晰（`preview-hotbar-fried.png`）
+- [x] 采景目检通过：煎蛋桌 3×3 码放整齐不穿模、HUD 第 4 格煎蛋图标与 ×4 角标清晰
 - [x] 重新导出 `build/EGG-WARS.exe`（137 MB）覆盖桌面，成品 exe 冒烟 `--shop` 全过
 
 ## 6. 待处理 / 未决1. **鸡会穿过关着的石门** —— 已知未修，当时担心修完造成卡关。
@@ -126,6 +126,10 @@ Godot 4.7.2 体素肉鸽 FPS。8 房间 + 暗巷 + 鸡窝地图已完成；体�
 
 
 ## 7. 下一轮注意事项
+- **跑游戏前先想鼠标**：`--auto` / `--demo` / `--write-movie` 已自动不捕获鼠标；手动带窗口调试用 `--no-capture` 或 `EGG_WARS_NO_CAPTURE=1`。别再往 `main.gd` 里散写 `Input.mouse_mode = ...`，一律走 `_set_mouse_mode()` 收口，否则又会把桌面指针拽进窗口。
+- **MCP 端口是 9085，不是默认 9080**：本机 `NahimicService` 占用 9080，插件会 listen 失败。改端口要同时改 `project.godot` 的 `[godot_mcp] server_port` 和 `~/.workbuddy/mcp.json` 的 `GODOT_WS_PORT`。
+- 画面调参集中在 `main.gd` 的 `_setup_environment()` / `_setup_sun()`、`world.gd` 的 `_wall_material()` / `_build_floor()`。**雾色不能比环境光亮**，否则远景被刷成白灰（原来的「雾蒙蒙」就是这么来的）；另外 `FOG_MODE_DEPTH` 在 Compatibility 渲染器下会把整个画面压黑（2026-12-01 实测），只能用指数雾。
+- 相机 `far` 改大时，必须同步 `main.gd` 的 `SKY_SPHERE_RADIUS`（当前 far 320 / 天空球 260），天空球半径一旦超过 far 会被整颗裁掉。
 - 改完任何逻辑，**四条验收 + boss_probe 必须全跑**，再重新导出并覆盖桌面 exe，别只改源码。
 - 场景改动后**必须采景目检**（`--write-movie` + ViewImage），体素/UI 问题光看代码发现不了。
 - 新增手写网格时，先跑 `tools/winding_check.gd` 对一次绕序，别再造出「里朝外」。

@@ -148,6 +148,13 @@ var eat_target = null
 var auto_test := false
 var demo_mode := false
 var mouse_paused := false
+## 不捕获鼠标（自动化测试 / 采景用）：--no-capture、环境变量 EGG_WARS_NO_CAPTURE=1，
+## 或引擎以 --write-movie 录制时自动开启。开启后任何路径都不会进入 MOUSE_MODE_CAPTURED，
+## 鼠标留在桌面，测试不会抢走用户的指针。
+var no_capture := false
+var _capture_log_t := 0.0
+## 配合 --verify-capture：每秒打印一次鼠标模式，用来验收"测试不抢鼠标"
+var verify_capture := false
 # ---- 物品栏：4 格，[{"id": 物品键, "n": 数量}]，空格是 id==""
 var bag: Array = []
 var slot := 0
@@ -163,6 +170,7 @@ var _boss_bar: ColorRect
 var _boss_bar_bg: ColorRect
 var _lb_boss: Label
 var _yaw_before := 0.0
+var _test_lock_prev := false     # 自动测试注入鼠标位移前存一份 test_lock，测完还原
 var _pitch_before := 0.0
 var auto_t := 0.0
 var auto_step := 0
@@ -259,6 +267,8 @@ func _ready() -> void:
 		auto_test = true
 		demo_mode = true
 		print("[DEMO] 演示模式：只开局，不做动作")
+		# 采景时不要被误触的 Esc 弹出设置页（会暂停 process，整段录屏卡在同一帧）
+		settings_menu.process_mode = Node.PROCESS_MODE_DISABLED
 	if "--ui" in argv:
 		call_deferred("_ui_preview")
 	if "--xray" in argv:
@@ -283,6 +293,66 @@ func _ready() -> void:
 		call_deferred("_shop_ui_shot")
 	if "--boss" in argv:
 		call_deferred("_boss_preview")
+
+	# 采集/无头测试一律不抢鼠标。放在参数解析之后、任何 _start_game 之前：
+	# 之前 --write-movie 录一次采景，鼠标就被拉进游戏窗口，测试期间电脑没法用。
+	no_capture = _detect_no_capture(argv)
+	verify_capture = "--verify-capture" in argv
+	if no_capture:
+		# 只有"显式要求"（--no-capture / 环境变量）才放开鼠标转视角：
+		# 录屏与 --demo 只是不许抢指针，否则录采景时手一碰鼠标画面就变了，帧不可复现。
+		if _explicit_no_capture(argv) and player != null:
+			player.test_lock = true
+		_release_mouse()
+		print("[CAPTURE] 不捕获鼠标：mouse_mode=%s" % _mouse_mode_name())
+
+
+## 用户显式要求不捕获（区别于"录制/演练被动不捕获"）：环境变量或命令行开关
+func _explicit_no_capture(argv: PackedStringArray) -> bool:
+	var env := OS.get_environment("EGG_WARS_NO_CAPTURE").strip_edges().to_lower()
+	if env in ["1", "true", "yes", "on"]:
+		return true
+	if "--no-capture" in argv:
+		return true
+	# --write-movie 是引擎级参数，不会出现在 OS.get_cmdline_user_args() 里，
+	# 所以再从完整命令行扫一遍，方便 `godot --no-capture --path .` 这种写法。
+	for a in OS.get_cmdline_args():
+		if a == "--no-capture":
+			return true
+	return false
+
+
+## 三种来源：显式开关、环境变量（MCP / 编辑器 F5 启动时没法加命令行参数）、录制与自动演练
+func _detect_no_capture(argv: PackedStringArray) -> bool:
+	if _explicit_no_capture(argv):
+		return true
+	# 注意：--write-movie 不进 user args，只能用引擎 API 判断
+	if Engine.get_write_movie_path() != "":
+		return true
+	# 自动测试/采景模式本身就是无人值守跑，统统不碰用户的鼠标
+	return "--auto" in argv or "--demo" in argv
+
+
+## 所有改鼠标模式的代码都必须走这里：no_capture 时任何"想捕获"的请求都降级成 VISIBLE
+func _set_mouse_mode(m: Input.MouseMode) -> void:
+	if no_capture and m != Input.MOUSE_MODE_VISIBLE:
+		m = Input.MOUSE_MODE_VISIBLE
+	Input.mouse_mode = m
+
+
+func _mouse_mode_name() -> String:
+	match Input.mouse_mode:
+		Input.MOUSE_MODE_VISIBLE:
+			return "VISIBLE"
+		Input.MOUSE_MODE_HIDDEN:
+			return "HIDDEN"
+		Input.MOUSE_MODE_CAPTURED:
+			return "CAPTURED"
+		Input.MOUSE_MODE_CONFINED:
+			return "CONFINED"
+		Input.MOUSE_MODE_CONFINED_HIDDEN:
+			return "CONFINED_HIDDEN"
+	return "UNKNOWN"
 
 
 ## 采景用：站到货架前、给够金币、准星对准平底锅，停住画面拍「货架 + 物品栏」
@@ -825,7 +895,7 @@ func _ui_preview() -> void:
 ## 不用 sky shader 的原因：这台机器的 Godot 4.7 Compatibility（gles3）里 SKY_COORD / EYEDIR
 ## 两个内置变量都不存在，sky shader 会编译失败。自定义 spatial shader 项目里已验证可用
 ## （透视光点就是），更稳。方向用模型局部顶点坐标算，不依赖任何内置变量。
-const SKY_SPHERE_RADIUS := 150.0   # 必须 < 相机 far(200)，否则整球被裁剪掉看不见
+const SKY_SPHERE_RADIUS := 260.0   # 必须 < 相机 far(320)，否则整球被裁剪掉看不见
 const SKY_SHADER := """shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, fog_disabled, shadows_disabled;
 
@@ -891,14 +961,22 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.26, 0.44, 0.66)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	# 封顶之后迷宫里没有天光，全靠环境光撑着 —— 比露天版亮 45%，不然走廊一片灰
+	# 封顶之后迷宫里没有天光，环境光要撑住底子（1.35）。色温偏冷一点 —— 暖色留给灯、
+	# 冷色留给阴影，明暗层次才分得开。注意它只是"底"，亮度大头应该来自顶灯和日光；
+	# 环境光再往上加会把灯的明暗过渡抹平，整个走廊又变成一片灰。
 	env.ambient_light_color = Color(0.50, 0.53, 0.58)
-	env.ambient_light_energy = 0.95
+	env.ambient_light_energy = 1.35
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.92
+	env.tonemap_exposure = 1.10
+	# ---- 雾：只留一点点远处空气感。原来的 0.0024 + 近白雾色（0.78, 0.84, 0.86）会把
+	# 二三十米外的墙面刷成一层白灰，看着就是"雾蒙蒙"。现在密度降到 0.0007、雾色压到和
+	# 环境光同色系（低于墙面的反照率），远景只会微微发灰，不会发光。
+	# 注意：Compatibility 渲染器不支持 FOG_MODE_DEPTH（设了会把整个画面压黑，实测），
+	# 只能用指数雾 —— 想再减弱就继续调小 fog_density。
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.78, 0.84, 0.86)
-	env.fog_density = 0.0024
+	env.fog_light_color = Color(0.55, 0.60, 0.66)
+	env.fog_light_energy = 0.85
+	env.fog_density = 0.0007
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -931,16 +1009,27 @@ func _setup_sky_dome() -> void:
 
 func _setup_sun() -> void:
 	var sun := DirectionalLight3D.new()
-	# 太阳更接近垂直：10 米高的墙会挡住斜射的光，天窗要正对着才照得进空旷场所
-	sun.rotation_degrees = Vector3(-72, -34, 0)
-	sun.light_energy = 1.05
-	sun.light_color = Color(1.0, 0.97, 0.90)
+	# 太阳压到 58°（原来 72°）：72° 太垂直，物体影子全缩在脚底下，广场看起来是一块平板。
+	# 58° 既能把光打进 45 米见方的中央天窗，又能让桌子、喷泉、掩体投出看得见的影子。
+	sun.rotation_degrees = Vector3(-58, -34, 0)
+	sun.light_energy = 1.30
+	sun.light_color = Color(1.0, 0.96, 0.88)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 90.0
+	# 阴影覆盖到 140 米（相机远裁剪 320 的一半不到）：90 米时广场另一头的柱子已经没有影子，
+	# 远近两片区域像是两套光照。4 级分割 + 混合，近处分辨率高、远处平滑淡出。
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_split_1 = 0.12
+	sun.directional_shadow_split_2 = 0.30
+	sun.directional_shadow_split_3 = 0.62
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.85
+	sun.directional_shadow_max_distance = 140.0
 	# 墙块是 5.1 米见方、带 15cm 砖缝浮雕的实体：太阳斜射时浮雕会自遮挡出大片阴影色块
 	# （每块墙一格梯形亮暗，远看像贴图错乱）。墙这么厚，放大法线偏移不会漏光。
 	sun.shadow_bias = 0.015
 	sun.shadow_normal_bias = 1.0
+	# 阴影边缘轻微柔化：硬边在砖面上太像贴图瑕疵，柔一点更接近真实光照的过渡
+	sun.shadow_blur = 1.3
 	add_child(sun)
 	_sun = sun
 
@@ -968,13 +1057,13 @@ func _set_sky_factor(v: float) -> void:
 	if _sky_mat != null:
 		_sky_mat.set_shader_parameter("day_factor", _sky_day)
 	if _sun != null:
-		_sun.light_energy = lerpf(0.42, 1.05, _sky_day)
-		_sun.light_color = Color(0.78, 0.84, 1.0).lerp(Color(1.0, 0.97, 0.90), _sky_day)
+		_sun.light_energy = lerpf(0.48, 1.30, _sky_day)
+		_sun.light_color = Color(0.76, 0.83, 1.0).lerp(Color(1.0, 0.96, 0.88), _sky_day)
 	if _env != null:
-		# 夜里只压到 0.62：迷宫封了顶，全靠环境光+灯条，压太狠会死黑
-		_env.ambient_light_energy = lerpf(0.62, 0.80, _sky_day)
-		_env.ambient_light_color = Color(0.40, 0.45, 0.58).lerp(Color(0.48, 0.51, 0.56), _sky_day)
-		_env.fog_light_color = Color(0.30, 0.36, 0.50).lerp(Color(0.78, 0.84, 0.86), _sky_day)
+		# 夜里压到 0.75：迷宫封了顶，全靠环境光+灯条，压太狠会死黑
+		_env.ambient_light_energy = lerpf(0.75, 1.35, _sky_day)
+		_env.ambient_light_color = Color(0.38, 0.44, 0.58).lerp(Color(0.50, 0.53, 0.58), _sky_day)
+		_env.fog_light_color = Color(0.14, 0.17, 0.24).lerp(Color(0.55, 0.60, 0.66), _sky_day)
 
 
 # ---------------------------------------------------------------- 鸡窝
@@ -1216,7 +1305,7 @@ func _pick_ui_font() -> Font:
 
 func _show_menu() -> void:
 	mode = "menu"
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_overlay.visible = true
 	_ov_title.text = "EGG WARS"
 	_ov_body.text = "八间石室，每间四个鸡窝。\n蛋会在 3–8 秒后孵化，趁早打碎它，或者在孵出来前按 F 收进物品栏。\n收来的生蛋拿去烤炉按 F 一按就出煎蛋：+30 HP，不加分也不加金币。\n煎蛋先放物品栏；栏满了就码在锅旁的木桌上（最多 9 个），腾出格子再按 F 取回。\n石门花 1 积分，开了就常开。\n第三关起必须清场才能进入下一天。\n\n广场西墙边的骷髅摊：货摆在货架上，走近用准星对准、按 F 直接买\n铸铁平底锅 50（买完多一个烤炉）· Boss 蛋 150（扔出去孵敌对鲨鱼鸡）\n打死鲨鱼鸡会掉「宠物鲨鱼蛋」—— 扔出去孵一只帮你打鸡的小鲨鱼\n\nWASD 移动 · 鼠标瞄准 · 左键射击 · Shift 冲刺 · 空格跳 · R 换弹\n1–4 / 滚轮 切物品栏（切枪有 0.2 秒冷却）· F 买货 / 煎蛋 / 开门 / 收蛋\nE 吃蛋 · Q 使用手上的东西（煎蛋吃掉 / 蛋扔出去）· M 静音"
@@ -1269,7 +1358,7 @@ func _start_game() -> void:
 	player.yaw = 0.0
 	player.pitch = 0.0
 	_overlay.visible = false
-	_pause_mouse(false)
+	_capture_mouse()
 	_announce("DAY 1", "本关 %d 颗蛋" % quota)
 
 
@@ -1278,7 +1367,7 @@ func _on_player_died() -> void:
 		return
 	mode = "dead"
 	_reset_time_scale()          # 死亡瞬间必须恢复正常速度，否则结算页会慢动作
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	audio.play("cry", 0.95)
 	_overlay.visible = true
 	_ov_title.text = "GAME OVER"
@@ -1293,15 +1382,15 @@ func _open_settings() -> void:
 		return
 	settings_menu.open()
 	get_tree().paused = true
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
 func _on_settings_closed() -> void:
 	get_tree().paused = false
 	if mode == "playing" and not mouse_paused:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	else:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
 ## 设置页每改一项都会调这里：全部立即生效，不用重启
@@ -1339,16 +1428,25 @@ func _exit_tree() -> void:
 	Engine.time_scale = 1.0      # 退出时无论如何恢复，别把下一次运行拖成慢动作
 
 
-func _pause_mouse(paused: bool) -> void:
-	mouse_paused = paused
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
-	if paused:
+## 进入游戏：锁定鼠标。no_capture 时 _set_mouse_mode 会把它降级成 VISIBLE，焦点不抢。
+func _capture_mouse() -> void:
+	mouse_paused = false
+	_set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	_lb_tip.text = ""
+	_lb_tip.modulate.a = 0.0
+	_tip_until = 0
+	_tip_priority = -1
+
+
+## 释放鼠标：指针留在桌面（暂停、无头测试、采景都走这里）
+func _release_mouse() -> void:
+	# no_capture 下"指针自由"是常态，不当作暂停：mouse_paused 会让 _process 提前 return，
+	# 受伤红闪/提示淡出都不再更新（采景首帧会留一整屏红罩）。看门狗已由 no_capture 关掉，
+	# 不需要再用这个标志兜底。
+	mouse_paused = not no_capture
+	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	if not no_capture:
 		_show_tip("鼠标已释放 · 点画面继续瞄准", Color(1.0, 0.92, 0.45), 0.14, 2)
-	else:
-		_lb_tip.text = ""
-		_lb_tip.modulate.a = 0.0
-		_tip_until = 0
-		_tip_priority = -1
 
 
 # ---------------------------------------------------------------- 物品栏（4 格）
@@ -1689,7 +1787,7 @@ func _input(event: InputEvent) -> void:
 			_start_game()
 			return
 		if mode == "playing" and mouse_paused:
-			_pause_mouse(false)      # 点一下画面重新锁定鼠标
+			_capture_mouse()         # 点一下画面重新锁定鼠标
 			return
 		if mode == "playing":
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -2331,6 +2429,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	# 验收用：每秒报一次鼠标模式，确认测试期间始终是 VISIBLE（没被窗口抢走）
+	if verify_capture:
+		_capture_log_t += delta
+		if _capture_log_t >= 1.0:
+			_capture_log_t = 0.0
+			print("[CAPTURE] mouse_mode=%s no_capture=%s paused=%s" % [
+				_mouse_mode_name(), str(no_capture), str(mouse_paused)])
 	# 顿帧复位必须在 _process：它每渲染帧都跑，不受 time_scale 缩放；
 	# 放在 _physics_process 会把 34ms 拖成约 208ms。
 	if hitstop_until > 0 and Time.get_ticks_msec() >= hitstop_until:
@@ -2338,9 +2443,10 @@ func _process(delta: float) -> void:
 		Engine.time_scale = 1.0
 	if mode != "playing" or player == null:
 		return
-	# 看门狗：切窗口/系统抢占后 Godot 会松开捕获，这里自动抢回来
-	if not mouse_paused and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# 看门狗：切窗口/系统抢占后 Godot 会松开捕获，这里自动抢回来。
+	# no_capture（自动化 / 采景）时必须完全停手，否则它每帧都会把桌面鼠标拽回窗口。
+	if not no_capture and not mouse_paused and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	if mouse_paused:
 		return
 	var now_ms := Time.get_ticks_msec()
@@ -2611,7 +2717,10 @@ func _auto_tick(delta: float) -> void:
 				base_col, flashed, em.albedo_color == base_col])
 	elif auto_step == 15 and auto_t > 42.5:
 		auto_step = 16
-		# 视角链路：注入一段鼠标位移，看 yaw/pitch 有没有动
+		# 视角链路：注入一段鼠标位移，看 yaw/pitch 有没有动。
+		# test_lock 只在这一段临时打开，测完必须还原（否则整个进程后面都不再锁鼠标，
+		# --auto 与 --write-movie 一起用时，真人动一下鼠标采景帧就变了）。
+		_test_lock_prev = player.test_lock
 		player.test_lock = true
 		_yaw_before = player.yaw
 		_pitch_before = player.pitch
@@ -3094,6 +3203,7 @@ func _auto_tick(delta: float) -> void:
 		var dpitch: float = player.pitch - _pitch_before
 		print("[AUTO] 视角测试：yaw %+.4f  pitch %+.4f（都应非 0）" % [dyaw, dpitch])
 		print("[AUTO] 视角链路 %s" % ("OK" if absf(dyaw) > 0.01 and absf(dpitch) > 0.01 else "失效"))
+		player.test_lock = _test_lock_prev
 
 
 func _eggs_near(pos: Vector3, r: float) -> int:

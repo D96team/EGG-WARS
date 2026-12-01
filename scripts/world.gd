@@ -763,7 +763,7 @@ func _build_floor() -> void:
 			if fm is StandardMaterial3D:
 				var sm: StandardMaterial3D = fm
 				sm.cull_mode = BaseMaterial3D.CULL_DISABLED   # 双面：避免法线朝下时整片地面消失
-				sm.albedo_color = Color(0.52, 0.54, 0.58)      # 压暗，贴合深黑地牢色调
+				sm.albedo_color = Color(0.64, 0.66, 0.70)      # 压暗，贴合深黑地牢色调（雾减弱后地面要靠自身反照率撑住可读性）
 		add_child(inst)
 	else:
 		var ground := MeshInstance3D.new()
@@ -931,7 +931,9 @@ func _wall_material() -> Material:
 	var alb := load("res://assets/dungeon_wall/wall_albedo.png") as Texture2D
 	var nrm := load("res://assets/dungeon_wall/wall_normal.png") as Texture2D
 	mat.albedo_texture = alb if alb != null else _make_brick_texture()
-	mat.albedo_color = Color(0.40, 0.41, 0.45)
+	# 贴图本身偏暗（平均 0.24），再乘 0.40 只剩 0.019 线性亮度 —— 以前是靠雾色把墙"糊亮"的，
+	# 所以一减弱雾，墙立刻全黑。这里把色调提到 0.74，让砖纹靠顶灯/日光自己亮起来。
+	mat.albedo_color = Color(0.74, 0.75, 0.79)
 	# 完全哑光：之前留了一点高光，掠射角会映出天空的亮蓝，墙面像蒙了层玻璃/塑料，
 	# 看上去就是"半透明的"。石头不该有镜面反射。
 	mat.roughness = 1.0
