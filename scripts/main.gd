@@ -13,6 +13,8 @@ const SettingsMenuScript := preload("res://scripts/settings_menu.gd")
 const HitFxScript := preload("res://scripts/hit_fx.gd")
 const CrosshairScript := preload("res://scripts/crosshair.gd")
 const HotbarScript := preload("res://scripts/hotbar.gd")
+const HudPlateScript := preload("res://scripts/ui/hud_plate.gd")
+const HpBarScript := preload("res://scripts/ui/hp_bar.gd")
 const BossIncubatorScript := preload("res://scripts/boss_incubator.gd")
 const ChickenCageScript := preload("res://scripts/chicken_cage.gd")
 const SharkGrenadeScript := preload("res://scripts/shark_grenade.gd")
@@ -198,7 +200,7 @@ var _boss_bar_bg: ColorRect
 var _lb_boss: Label
 
 # ---------------------------------------------------------------- HUD
-var _hp_bar: ColorRect
+var _hp_bar: HpBarScript               # 分段自绘血条；外部仍写 size.x / color
 var _lb_hp: Label
 var _lb_score: Label
 var _lb_coins: Label
@@ -230,8 +232,21 @@ var _pop_pool: Array = []             # 8 个 Label 复用，避免高频命中�
 var _pop_active: Array = []           # 当前在行里的，按从左到右的顺序
 var _pop_score_w := 0.0               # 上一次排版时 SCORE 文字的宽度，变了就重排
 var _lb_hatch: Label
+
+# ---- 二轮美化：独立装饰层（不参与布局，不改任何既有 Label 的锚点 / 位置 / 容器归属）
+var _card_score: HudPlateScript
+var _card_right: HudPlateScript
+var _card_hp: HudPlateScript
+var _card_ammo: HudPlateScript
+var _ico_score: HudPlateScript
+var _ico_coin: HudPlateScript
+var _ico_day: HudPlateScript
+var _ico_hp: HudPlateScript
+var _ico_ammo: HudPlateScript
+
 var _tip_until := 0                   # 提示保留到什么时候（绝对毫秒）
 var _tip_priority := -1               # 0=拾枪 1=吃蛋待机 2=事件，数值大的不会被小的顶掉
+var _tip_tween: Tween                 # 提示淡入补间，复用前先掐掉旧的
 
 
 func _ready() -> void:
@@ -562,17 +577,53 @@ func _setup_hud() -> void:
 	add_child(hud)
 	_font = _pick_ui_font()
 
-	_lb_score = _mk_label("SCORE 0", Vector2(28, 20), 24)
+	# ---- 二轮美化：四角卡片 + 体素小图标 ----
+	# 底板/图标都是独立 Control，且先于 Label 加入 => 绘制在文字之下；
+	# 绝不改 _lb_score / _lb_coins / _lb_bag / _pop_pool 的坐标、锚点、父节点，
+	# 加分飘字链（_pop_row_x / _score_pop / _layout_pop_row）保持原样。
+	_card_score = HudPlateScript.new()
+	_place(_card_score, Vector2.ZERO, 16.0, 8.0, 330.0, 82.0)   # 只盖 SCORE/COINS；_lb_bag 长文本留在外面
+	hud.add_child(_card_score)
+
+	_card_right = HudPlateScript.new()
+	_place(_card_right, Vector2(1, 0), -292.0, 8.0, -8.0, 158.0) # 包住 DAY / INFO / HATCH
+	hud.add_child(_card_right)
+
+	_card_hp = HudPlateScript.new()
+	_place(_card_hp, Vector2(0, 1), 16.0, -66.0, 516.0, -10.0)   # 包住血条 + HEALTH 文字
+	hud.add_child(_card_hp)
+
+	_card_ammo = HudPlateScript.new()
+	_place(_card_ammo, Vector2(1, 1), -258.0, -68.0, -8.0, -4.0)
+	hud.add_child(_card_ammo)
+
+	# 图标放在文字右侧留白区，不挤占文字本体
+	_ico_score = _mk_icon(&"egg", 306.0, 34.0, 0.85)
+	hud.add_child(_ico_score)
+	_ico_coin = _mk_icon(&"coin", 272.0, 66.0, 0.75)
+	hud.add_child(_ico_coin)
+	_ico_day = _mk_icon(&"sun", 0.0, 0.0, 0.80)
+	_place(_ico_day, Vector2(1, 0), -160.0, 30.0, -136.0, 54.0)
+	hud.add_child(_ico_day)
+	_ico_hp = _mk_icon(&"shield", 0.0, 0.0, 0.85)
+	_place(_ico_hp, Vector2(0, 1), 468.0, -46.0, 492.0, -22.0)
+	hud.add_child(_ico_hp)
+	_ico_ammo = _mk_icon(&"bullet", 0.0, 0.0, 0.85)
+	_place(_ico_ammo, Vector2(1, 1), -52.0, -44.0, -28.0, -20.0)
+	hud.add_child(_ico_ammo)
+
+	_lb_score = _mk_label("SCORE 0", Vector2(28, 20), 28)
+	_lb_score.modulate = Color(1.0, 0.97, 0.90)
 	hud.add_child(_lb_score)
 
 	# 金币：和 SCORE 分开的一行，颜色是铜金色，一眼能分清「成绩」和「能花的钱」
-	_lb_coins = _mk_label("COINS 0", Vector2(28, 52), 20)
-	_lb_coins.modulate = Color(1.0, 0.82, 0.34)
+	_lb_coins = _mk_label("COINS 0", Vector2(28, 52), 22)
+	_lb_coins.modulate = Color(1.0, 0.78, 0.28)
 	hud.add_child(_lb_coins)
 
 	# 背包：只在身上有 Boss 蛋时出现
 	_lb_bag = _mk_label("", Vector2(28, 82), 19)
-	_lb_bag.modulate = Color(1.0, 0.70, 0.42)
+	_lb_bag.modulate = Color(1.0, 0.74, 0.46)
 	_lb_bag.visible = false
 	hud.add_child(_lb_bag)
 
@@ -583,34 +634,38 @@ func _setup_hud() -> void:
 		hud.add_child(plb)
 		_pop_pool.append(plb)
 
-	_lb_day = _mk_label("DAY 1", Vector2(1030, 16), 32)
-	_lb_day.modulate = Color(1.0, 0.85, 0.32)
+	_lb_day = _mk_label("DAY 1", Vector2.ZERO, 26)
+	_lb_day.modulate = Color(0.96, 0.82, 0.38)
 	hud.add_child(_lb_day)
+	_place(_lb_day, Vector2(1, 0), -250.0, 16.0, 0.0, 76.0)
 
-	_lb_info = _mk_label("", Vector2(1000, 58), 17)
+	_lb_info = _mk_label("", Vector2.ZERO, 17)
 	_lb_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_lb_info.size = Vector2(252, 60)
+	_lb_info.modulate = Color(1, 1, 1, 0.9)
 	hud.add_child(_lb_info)
+	_place(_lb_info, Vector2(1, 0), -280.0, 58.0, -28.0, 118.0)
 
 	var hp_bg := ColorRect.new()
 	hp_bg.color = Color(0, 0, 0, 0.45)
-	hp_bg.position = Vector2(28, 668)
-	hp_bg.size = Vector2(268, 22)
 	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(hp_bg)
+	_place(hp_bg, Vector2(0, 1), 28.0, -52.0, 296.0, -30.0)
 
-	_hp_bar = ColorRect.new()
+	_hp_bar = HpBarScript.new()
 	_hp_bar.color = Color(0.35, 0.85, 0.35)
-	_hp_bar.position = Vector2(30, 670)
-	_hp_bar.size = Vector2(264, 18)
 	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(_hp_bar)
+	_place(_hp_bar, Vector2(0, 1), 30.0, -50.0, 294.0, -32.0)
 
-	_lb_hp = _mk_label("HEALTH 100", Vector2(306, 664), 20)
+	_lb_hp = _mk_label("HEALTH 100", Vector2.ZERO, 22)
+	_lb_hp.modulate = Color(0.66, 0.96, 0.66)
 	hud.add_child(_lb_hp)
+	_place(_lb_hp, Vector2(0, 1), 306.0, -56.0, 506.0, -16.0)
 
-	_lb_ammo = _mk_label("AMMO 12 / ∞", Vector2(1046, 668), 22)
+	_lb_ammo = _mk_label("AMMO 12 / ∞", Vector2.ZERO, 24)
+	_lb_ammo.modulate = Color(0.78, 0.88, 1.0)
 	hud.add_child(_lb_ammo)
+	_place(_lb_ammo, Vector2(1, 1), -234.0, -52.0, 0.0, -8.0)
 
 	# 五格物品栏：屏幕下方正中，枪 / 蛋 / 鸡笼混装（状态由 _hotbar_sync 每帧喂进来）
 	hotbar = HotbarScript.new()
@@ -652,11 +707,11 @@ func _setup_hud() -> void:
 	crosshair = CrosshairScript.new()
 	hud.add_child(crosshair)
 
-	_lb_tip = _mk_label("", Vector2(0, 470), 22)
-	_lb_tip.size = Vector2(1280, 40)
+	_lb_tip = _mk_label("", Vector2.ZERO, 22)
 	_lb_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lb_tip.modulate = Color(1.0, 0.92, 0.45)
 	hud.add_child(_lb_tip)
+	_place(_lb_tip, Vector2(0.5, 0), -640.0, 470.0, 640.0, 510.0)
 
 	# 击中反馈画在 HUD 之上（飘字是 5、设置页是 120，这里 6）
 	hit_fx = HitFxScript.new()
@@ -665,18 +720,18 @@ func _setup_hud() -> void:
 	fx_layer.add_child(hit_fx)
 	add_child(fx_layer)
 
-	_lb_announce = _mk_label("", Vector2(0, 210), 64)
-	_lb_announce.size = Vector2(1280, 90)
+	_lb_announce = _mk_label("", Vector2.ZERO, 64)
 	_lb_announce.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lb_announce.modulate = Color(1, 1, 1, 0)
 	hud.add_child(_lb_announce)
+	_place(_lb_announce, Vector2(0.5, 0), -640.0, 210.0, 640.0, 300.0)
 
 	# 哪个窝快孵化：常驻小字，比右上的关卡信息低一行
-	_lb_hatch = _mk_label("", Vector2(1000, 122), 16)
+	_lb_hatch = _mk_label("", Vector2.ZERO, 17)
 	_lb_hatch.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_lb_hatch.size = Vector2(252, 24)
 	_lb_hatch.modulate = Color(1.0, 0.84, 0.48)
 	hud.add_child(_lb_hatch)
+	_place(_lb_hatch, Vector2(1, 0), -280.0, 122.0, -28.0, 146.0)
 
 	# 受伤红闪：全屏 canvas shader，只在边缘发红，受击方向那一侧更亮
 	_hurt_flash = ColorRect.new()
@@ -710,23 +765,72 @@ void fragment() {
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay.add_child(bg)
 
-	_ov_title = _mk_label("EGG WARS", Vector2(0, 160), 72)
-	_ov_title.size = Vector2(1280, 100)
+	# ---- 菜单装饰：全屏四角括号 + 标题卡 + 副标题（纯追加，不改标题/正文/提示坐标） ----
+	var ovc := HudPlateScript.new()
+	ovc.corners_only = true
+	ovc.anchor_right = 1.0
+	ovc.anchor_bottom = 1.0
+	ovc.offset_left = 24.0
+	ovc.offset_top = 24.0
+	ovc.offset_right = -24.0
+	ovc.offset_bottom = -24.0
+	_overlay.add_child(ovc)
+
+	var ov_card := HudPlateScript.new()
+	_place(ov_card, Vector2(0.5, 0), -340.0, 150.0, 340.0, 232.0)
+	_overlay.add_child(ov_card)
+
+	var ov_sub := _mk_label("体素竞技场 · 抢蛋 / 烤蛋 / 守窝", Vector2.ZERO, 18)
+	ov_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ov_sub.modulate = Color(1.0, 0.84, 0.42, 0.92)
+	_overlay.add_child(ov_sub)
+	_place(ov_sub, Vector2(0.5, 0), -460.0, 118.0, 460.0, 150.0)
+
+	_ov_title = _mk_label("EGG WARS", Vector2.ZERO, 72)
 	_ov_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ov_title.modulate = Color(1.0, 0.85, 0.35)
 	_overlay.add_child(_ov_title)
+	_place(_ov_title, Vector2(0.5, 0), -640.0, 160.0, 640.0, 260.0)
 
 	# 说明文字从 8 行涨到 12 行（商店那两行 + 操作那行），高度要跟上，不然会压到「点击开始」
-	_ov_body = _mk_label("", Vector2(260, 236), 16)
-	_ov_body.size = Vector2(760, 380)
+	_ov_body = _mk_label("", Vector2.ZERO, 18)
 	_ov_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ov_body.modulate = Color(0.96, 0.97, 1.0)
 	_overlay.add_child(_ov_body)
+	_place(_ov_body, Vector2(0.5, 0), -380.0, 236.0, 380.0, 616.0)
 
-	_ov_hint = _mk_label("点击开始", Vector2(0, 628), 28)
-	_ov_hint.size = Vector2(1280, 50)
+	_ov_hint = _mk_label("点击开始", Vector2.ZERO, 28)
 	_ov_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ov_hint.modulate = Color(0.65, 0.95, 0.65)
 	_overlay.add_child(_ov_hint)
+	_place(_ov_hint, Vector2(0.5, 1), -640.0, -92.0, 640.0, -42.0)
+
+
+## 用「锚点 + 相对该锚点的矩形」定位 HUD 控件。
+## anchor: Vector2(0,0)=左上 (1,0)=右上 (0,1)=左下 (1,1)=右下 (0.5,0)=顶部居中 (0.5,1)=底部居中
+## left/top/right/bottom 是相对锚点的逻辑像素偏移；在 1280×720 下与旧绝对坐标像素级等价，
+## 逻辑视口随 aspect=expand 变化时自动贴边/居中。
+func _place(c: Control, anchor: Vector2, left: float, top: float, right: float, bottom: float) -> void:
+	c.anchor_left = anchor.x
+	c.anchor_top = anchor.y
+	c.anchor_right = anchor.x
+	c.anchor_bottom = anchor.y
+	c.offset_left = left
+	c.offset_top = top
+	c.offset_right = right
+	c.offset_bottom = bottom
+
+
+## 造一个纯图标 Control：中心对齐到 (x,y)，24×24 显示区，不参与输入
+func _mk_icon(kind: StringName, x: float, y: float, s: float) -> HudPlateScript:
+	var ico := HudPlateScript.new()
+	ico.draw_frame = false
+	ico.icon_kind = kind
+	ico.icon_at = Vector2(12.0, 12.0)
+	ico.icon_scale = s
+	ico.size = Vector2(24.0, 24.0)
+	ico.position = Vector2(x - 12.0, y - 12.0)
+	return ico
 
 
 func _mk_label(text: String, pos: Vector2, size: int) -> Label:
@@ -864,6 +968,9 @@ func _apply_settings(d: Dictionary) -> void:
 		player.mouse_sens = float(d.get("sens", 0.0022))
 		player.invert_y = bool(d.get("invert_y", false))
 		player.recoil_scale = float(d.get("recoil", 1.0))
+		# 命中判定吃多少后坐力（0~1，默认 1=子弹跟枪口，硬核压枪）。
+		# 垂直后坐不回正，靠玩家下压鼠标抵消；recoil_max 只封顶不回正。
+		player.aim_recoil_factor = float(d.get("aim_recoil", 1.0))
 		player.set_fov(float(d.get("fov", 76.0)))
 	if audio != null:
 		audio.set_volume(float(d.get("volume", 1.0)))
@@ -2741,9 +2848,10 @@ func _try_fire() -> void:
 		return
 	ammo -= 1
 	fire_cd = float(w["interval"])
-	player.fire(float(w.get("kick", 0.016)))  # 相机上跳 + 后推
+	# 后坐力参数按武器区分（方向/回正/抖动各枪不同）；DEFS 里没配置的枪传空表，由 player 侧兜底
+	player.fire(float(w.get("kick", 0.016)), w.get("recoil", {}))
 	if weapon_view != null:
-		weapon_view.recoil(0.9 * player.recoil_scale)   # 枪身也跟着设置页的后坐力强度走
+		weapon_view.recoil(0.9 * player.recoil_scale, w.get("view", {}))
 		weapon_view.flash()                   # 枪口火光
 	if String(w.get("projectile", "")) == "shark":
 		audio.play("shot", 0.42, 0.76)
@@ -3173,6 +3281,11 @@ func _update_hud() -> void:
 		if absf(sw - _pop_score_w) > 0.5:
 			_layout_pop_row()
 	_lb_day.text = "DAY %d" % day
+	# 白天太阳、临近入夜换月亮：纯装饰，只改图标，不碰 day_time / waiting_clear 等流程变量
+	if _ico_day != null:
+		var day_kind: StringName = &"moon" if day_time > DAY_TIME * 0.72 else &"sun"
+		if _ico_day.icon_kind != day_kind:
+			_ico_day.icon_kind = day_kind
 	if waiting_clear:
 		_lb_info.text = "清场中\n鸡 %d · 蛋 %d" % [chickens.size(), eggs.size()]
 	else:
@@ -3181,6 +3294,7 @@ func _update_hud() -> void:
 	_hp_bar.size.x = 264.0 * clampf(ratio, 0.0, 1.0)
 	_hp_bar.color = Color(0.35, 0.85, 0.35) if ratio > 0.35 else Color(0.9, 0.35, 0.25)
 	_lb_hp.text = "HEALTH %d" % player.hp
+	_lb_hp.modulate = Color(0.66, 0.96, 0.66) if ratio > 0.35 else Color(1.0, 0.48, 0.38)
 	var w := _cur()
 	if reloading > 0.0:
 		_lb_ammo.text = "换弹中…"
@@ -3214,8 +3328,11 @@ func _show_tip(text: String, col: Color, hold_sec: float, prio: int) -> void:
 	var now_ms := Time.get_ticks_msec()
 	if now_ms < _tip_until and prio <= _tip_priority:
 		return
+	if _tip_tween != null and _tip_tween.is_valid():
+		_tip_tween.kill()
 	_lb_tip.text = text
-	_lb_tip.modulate = Color(col.r, col.g, col.b, 1.0)
+	_tip_tween = create_tween()
+	_tip_tween.tween_property(_lb_tip, "modulate", Color(col.r, col.g, col.b, 1.0), 0.08).set_trans(Tween.TRANS_SINE)
 	_tip_until = now_ms + int(hold_sec * 1000.0)
 	_tip_priority = prio
 

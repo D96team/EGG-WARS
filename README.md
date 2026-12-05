@@ -73,7 +73,7 @@ Esc 打开设置页，游戏暂停并释放鼠标；改动即时生效，关闭�
 
 | 页 | 项目 |
 |---|---|
-| 手感 | 视野 FOV、后坐力强度、命中顿帧开关 |
+| 手感 | 视野 FOV、后坐力强度、后坐力影响弹道（0~100%，默认 100%）、命中顿帧开关 |
 | 操作 | 鼠标灵敏度、反转 Y 轴、准星开关 |
 | 音频 | 主音量、静音 |
 | 画面 | 阴影开关、全屏、抗锯齿（关 / 2× / 4× / 8× MSAA） |
@@ -95,8 +95,18 @@ Esc 打开设置页，游戏暂停并释放鼠标；改动即时生效，关闭�
 | 价格 / 回血 / 得分 | `scripts/main.gd` 的 `PAN_COST`、`BOSS_EGG_COST`、`EAT_HEAL`、`FRIED_HEAL`、`EGG_SCORE`、`KILL_SCORE`、`EAT_SCORE` |
 | 移速 / 散布 | `scripts/player.gd` 的 `SPEED`、`SPRINT_SPEED` 与散布常量 |
 | 武器伤害 / 弹匣 / 射速 | `scripts/weapon_view.gd` 的 `DEFS` |
+| 各枪后坐力 / 枪身表现 | `scripts/weapon_view.gd` 的 `DEFS[枪].recoil` 与 `.view`；兜底值在 `scripts/player.gd` 的 `RECOIL_DEFAULTS` |
 | 视距 / 雾 / 阴影 | `scripts/player.gd` 的 `camera.far = 320`；`scripts/main.gd` 的 `SKY_SPHERE_RADIUS = 260`（必须小于 far）、`_setup_environment()`、`_setup_sun()` |
 | 墙面 / 地面亮度 | `scripts/world.gd` 的 `_wall_material()` 与 `_build_floor()` |
+| HUD 位置 / 锚点 | `scripts/main.gd` 的 `_place()` 与 `_setup_hud()`（左上分数/加分飘字一组刻意用绝对坐标，别移进容器） |
+| HUD 装饰（卡片 / 体素图标 / 分段血条） | `scripts/ui/voxel_deco.gd`（`COPPER` 主色、`panel()`、`icon()`）、`scripts/ui/hud_plate.gd`、`scripts/ui/hp_bar.gd` |
+
+**后坐力硬规则（第二轮已定稿）**：
+
+- **竖直后坐力完全不回正**。`player.gd` 的 `recoil` 只累加，没有任何衰减；只有水平分量 `recoil_yaw` 会按 `recover` 回正。这是「压枪要自己往下拉」的手感来源，别给它加回正。
+- **弹道跟随枪口**：`aim_recoil_factor` 默认 **1.0**，`aim_dir()` 把 `recoil` / `recoil_yaw` 乘进去，子弹真实飞向枪口指向。设成 0 时子弹不走后坐力（判定最稳），但枪口照常上抬 —— 那种组合会变成「视觉骗人」，只在调试对照时用。
+- **`recoil_max` / `yaw_max` 是防跑飞的上限**（手枪 0.20 / 步枪 0.40 / 鲨鱼 0.30）。`recover` 只影响水平回正速度（手枪 11 / 步枪 15 / 鲨鱼 4.8），不动竖直。
+- 每把枪独立配在 `DEFS[枪].recoil` 与 `.view`；兜底值在 `player.gd` 的 `RECOIL_DEFAULTS`。
 
 改完代码必须重跑自测，再考虑导出，详见 `HANDOFF-NEXT.md` 的验收清单。
 

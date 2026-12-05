@@ -27,6 +27,15 @@ func _ready() -> void:
 		settings_menu.process_mode = Node.PROCESS_MODE_DISABLED
 	if "--ui" in argv:
 		call_deferred("_ui_preview")
+	if "--hud-rect" in argv:
+		call_deferred("_hud_rect_preview")
+	if "--ui-tab" in argv:
+		# 采景用：--ui-tab N 打开设置页并切到第 N 个页签（0=手感 1=操作 2=音频 3=画面）
+		var ti: int = 0
+		var idx: int = argv.find("--ui-tab")
+		if idx >= 0 and idx + 1 < argv.size():
+			ti = int(argv[idx + 1])
+		call_deferred("_ui_tab_preview", ti)
 	if "--xray" in argv:
 		call_deferred("_xray_preview")
 	if "--hitfx-mark" in argv:
@@ -892,6 +901,48 @@ func _ui_preview() -> void:
 	await get_tree().process_frame
 	_open_settings()
 	print("[UI] 设置页已弹出")
+
+
+## 采景用：打开设置页并切到指定页签，逐个页签截图查排版（--ui-tab N）
+func _ui_tab_preview(ti: int) -> void:
+	_start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_open_settings()
+	await get_tree().process_frame
+	var tabs: TabContainer = settings_menu.get("_tabs")
+	if tabs != null:
+		tabs.current_tab = clampi(ti, 0, tabs.get_tab_count() - 1)
+		print("[UI] 设置页 · 页签 %d/%d · 名称=%s" % [
+			tabs.current_tab, tabs.get_tab_count(), tabs.get_tab_title(tabs.current_tab)])
+	else:
+		print("[UI] 未取到 _tabs，仍在默认页签")
+
+
+## 采景/排障用：打印 HUD 各控件的实际屏幕矩形，用来核对多分辨率下是否互相压住
+func _hud_rect_preview() -> void:
+	_start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_update_hud()
+	await get_tree().process_frame
+	print("[RECT] 视口=%s" % str(get_viewport().get_visible_rect().size))
+	var named := {
+		"卡片_左": _card_score, "卡片_右": _card_right, "卡片_血": _card_hp, "卡片_弹": _card_ammo,
+		"SCORE": _lb_score, "COINS": _lb_coins, "DAY": _lb_day, "INFO": _lb_info,
+		"HATCH": _lb_hatch, "HP文字": _lb_hp, "AMMO": _lb_ammo, "血条": _hp_bar,
+	}
+	for k in named:
+		var c: Control = named[k]
+		if c == null:
+			continue
+		print("[RECT] %-8s pos=(%6.1f,%6.1f) size=(%6.1f,%6.1f) right=%6.1f bottom=%6.1f" % [
+			k, c.position.x, c.position.y, c.size.x, c.size.y,
+			c.position.x + c.size.x, c.position.y + c.size.y])
+	if hotbar != null:
+		print("[RECT] %-8s pos=(%6.1f,%6.1f) size=(%6.1f,%6.1f) right=%6.1f" % [
+			"物品栏", hotbar.position.x, hotbar.position.y, hotbar.size.x, hotbar.size.y,
+			hotbar.position.x + hotbar.size.x])
 
 
 # ---------------------------------------------------------------- 演示分镜

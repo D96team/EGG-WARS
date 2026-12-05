@@ -7,7 +7,12 @@ extends Node3D
 const DEFS := {
 	"pistol": {
 		"name": "手枪", "dmg": 25, "mag": 12, "reload": 1.20,
-		"interval": 0.105, "melee": false, "range": 70.0, "kick": 0.017,
+		"interval": 0.105, "melee": false, "range": 70.0, "kick": 0.014,
+		# 垂直上跳累积上限 0.20（不回正，靠压枪）；水平偏摆按 recover 快回正
+		"recoil": {"yaw_ratio": 0.30, "recover": 11.0, "recoil_max": 0.20,
+			"shake_ratio": 0.50, "shake_decay": 18.0,
+			"kick_ratio": 0.55, "kick_recover": 13.0},
+		"view": {"view_recover": 9.0, "view_kick_scale": 1.0},
 	},
 	"knife": {
 		"name": "小刀", "dmg": 80, "mag": 0, "reload": 0.0,
@@ -16,13 +21,33 @@ const DEFS := {
 	"rifle": {
 		"name": "步枪", "dmg": 42, "mag": 30, "reload": 1.80,
 		"interval": 0.075, "melee": false, "range": 90.0, "kick": 0.010,
+		# 高射速：垂直累积上限 0.40，停火后枪口保持抬起、子弹跟枪口，必须手动压枪；
+		# 水平偏摆仍按 recover 快回正，抖动/枪身 punch 各自独立回正。
+		"recoil": {"yaw_ratio": 0.28, "recover": 15.0, "recoil_max": 0.40,
+			"shake_ratio": 0.40, "shake_decay": 22.0,
+			"kick_ratio": 0.50, "kick_recover": 16.0},
+		"view": {"view_recover": 12.0, "view_kick_scale": 0.8},
 	},
 	"shark_gun": {
 		"name": "鲨鱼榴弹", "dmg": 0, "mag": 4, "reload": 2.10,
-		"interval": 0.85, "melee": false, "range": 60.0, "kick": 0.030,
+		"interval": 0.85, "melee": false, "range": 60.0, "kick": 0.055,
 		"projectile": "shark",
+		# 单发间隔长：垂直累积上限 0.30，沉重感靠大抖幅（1.60）和强后推
+		"recoil": {"yaw_ratio": 0.45, "recover": 4.8, "recoil_max": 0.30,
+			"shake_ratio": 1.60, "shake_decay": 9.0,
+			"kick_ratio": 1.40, "kick_recover": 6.5, "kick_max": 0.095},
+		"view": {"view_recover": 4.5, "view_kick_scale": 1.4},
 	},
 }
+
+## 给 main.gd 传给 player.fire() 的后坐力参数；未配置的枪返回 {}，由 player 侧兜底
+static func recoil_cfg(key: String) -> Dictionary:
+	return DEFS.get(key, {}).get("recoil", {})
+
+
+## 给 main.gd 传给 weapon_view.recoil() 的枪身表现参数
+static func view_cfg(key: String) -> Dictionary:
+	return DEFS.get(key, {}).get("view", {})
 
 ## 每把武器的整体缩放与偏移：模型拼好后再统一收一档，避免枪大得像块钢板
 const XFORM := {
@@ -80,6 +105,18 @@ var _is_melee := false
 
 ## 后坐：0 → 1 → 0，驱动枪身往后退 + 上跳
 var punch := 0.0
+
+# ---- 枪身手感：由 DEFS.view 覆盖，默认与改造前一致
+const PlayerScript := preload("res://scripts/player.gd")
+var _player: PlayerScript = null
+var _recoil_decay := 7.0        # 枪身后坐回正速率（1/s）
+var _view_kick_scale := 1.0     # 枪身后坐幅度倍率
+# ---- 行走惯性：相机已有 bob，这里只做相对相机的滞后，不复制上下位移
+var _speed_lag := 0.0
+var _strafe_lag := 0.0
+var _turn_lag := 0.0
+var _bob_lag := 0.0
+var _last_yaw := 0.0
 ## 挥刀进度：0（起手）→ 1（收完）
 var swing := 1.0
 ## 枪口火光/火花用绝对毫秒时间戳：顿帧压低 time_scale 时，40ms 仍然是 40ms，
@@ -135,6 +172,12 @@ func _ready() -> void:
 	holder.add_child(fx_root)
 	_make_flash()
 	_make_slash()
+	# 挂载链路：WeaponView → Camera3D → Player；取不到就静默关闭惯性，不影响其他表现
+	var cam := get_parent() as Camera3D
+	if cam != null:
+		_player = cam.get_parent() as PlayerScript
+		if _player != null:
+			_last_yaw = _player.yaw
 
 
 ## 3D 刀光：一条弯月形发光带，挂在 fx_root 下（跟随相机/后坐，不随换弹翻转）。
@@ -288,6 +331,15 @@ func show_weapon(key: String) -> void:
 	holder.rotation = Vector3.ZERO
 	_is_melee = bool(DEFS.get(key, {}).get("melee", false))
 	punch = 0.0
+	# 切枪时清掉上一把的惯性残余，避免新枪带着旧枪的侧倾出场
+	_speed_lag = 0.0
+	_strafe_lag = 0.0
+	_turn_lag = 0.0
+	_bob_lag = 0.0
+	_recoil_decay = 7.0
+	_view_kick_scale = 1.0
+	if _player != null:
+		_last_yaw = _player.yaw
 	swing = 1.0
 	_flash_until = 0
 	reload_t = 1.0
@@ -313,11 +365,14 @@ func _process(delta: float) -> void:
 	# 3D 刀光：delta 累加计时，录屏掉帧时慢放而不是瞬移
 	_process_slash(clampf(delta, 0.0005, 0.05))
 
-	# 后坐：0.16 秒左右衰减完，枪往后坐一小段再弹回
-	punch = maxf(0.0, punch - delta * 7.0)
+	# 后坐：回正速率与幅度由当前武器的 view 配置决定，默认等价于改造前的 7.0 / 1.0
+	punch = maxf(0.0, punch - delta * _recoil_decay)
 	var p := punch * punch              # 前段猛、尾段软，手感更像真枪
-	holder.position = _base_pos + Vector3(0, p * 0.018, p * 0.056)
-	holder.rotation.x = p * 0.16
+	holder.position = _base_pos + Vector3(
+		0.0,
+		p * 0.018 * _view_kick_scale,
+		p * 0.056 * _view_kick_scale)
+	holder.rotation.x = p * 0.16 * _view_kick_scale
 	holder.rotation.z = 0.0
 	holder.rotation.y = 0.0
 
@@ -360,6 +415,32 @@ func _process(delta: float) -> void:
 	elif mag_node != null and is_instance_valid(mag_node):
 		mag_node.position = _mag_base
 
+	# ---- 行走惯性：枪挂在相机下，相机已有 bob；这里只加相对相机的滞后，避免上下双倍叠加。
+	# 放在挥刀/换弹之后，防止那两段的 = 赋值把惯性冲掉。
+	if _player != null:
+		var dt: float = clampf(delta, 0.0005, 0.05)
+		var hv: float = clampf(_player.move_speed01, 0.0, 1.0)
+		var k_slow: float = 1.0 - exp(-dt * 5.0)
+		var k_fast: float = 1.0 - exp(-dt * 9.0)
+		_speed_lag = lerpf(_speed_lag, hv, k_slow)
+		_strafe_lag = lerpf(_strafe_lag, _player.move_strafe, k_slow)
+		_turn_lag = lerpf(_turn_lag, clampf(_player.turn_rate, -6.0, 6.0), k_fast)
+		# 起步/急停：目标速度与滞后速度之差驱动枪身后仰/前送
+		var accel: float = hv - _speed_lag
+		# 与相机 bob 同相位取滞后量：稳态只剩很小的相位差，不会把 bob 放大一倍
+		var bob_now: float = sin(_player.bob) * _player.bob_amp
+		_bob_lag = lerpf(_bob_lag, bob_now, k_slow)
+		var bob_residual: float = bob_now - _bob_lag
+		holder.position += Vector3(
+			_strafe_lag * 0.012 + _turn_lag * 0.002,
+			bob_residual * 0.014 - accel * 0.012,
+			accel * 0.045
+		)
+		holder.rotation.y += -_turn_lag * 0.010
+		holder.rotation.z += _strafe_lag * 0.030 + accel * 0.020
+		holder.rotation.x += -accel * 0.055
+		_last_yaw = _player.yaw
+
 	# 中心火光：绝对时间戳，顿帧也不会被冻结拉长
 	var now_ms := Time.get_ticks_msec()
 	if _flash_until > 0 and now_ms >= _flash_until:
@@ -382,8 +463,14 @@ func _process(delta: float) -> void:
 				s.scale = Vector3(k, k, k * 1.7)   # 沿飞行方向拉长成拖尾
 
 
-func recoil(strength: float = 1.0) -> void:
+## punch 语义不变：0 → 1 → 0，自动化测试直接读它。
+## strength 由调用方算好（main 传 0.9 * recoil_scale），这里绝不重复乘 recoil_scale。
+func recoil(strength: float = 1.0, cfg: Dictionary = {}) -> void:
+	if strength <= 0.0:
+		return
 	punch = minf(punch + strength, 1.0)
+	_recoil_decay = maxf(0.5, float(cfg.get("view_recover", 7.0)))
+	_view_kick_scale = float(cfg.get("view_kick_scale", 1.0))
 
 
 func melee_swing() -> void:

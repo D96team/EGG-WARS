@@ -8,12 +8,14 @@ signal restart_requested
 signal open_requested
 
 const PATH := "user://settings.cfg"
+const HudPlateScript := preload("res://scripts/ui/hud_plate.gd")
 
 const DEFAULTS := {
 	"sens": 0.0022,
 	"fov": 76.0,
 	"invert_y": false,
 	"recoil": 1.0,
+	"aim_recoil": 1.0,
 	"hitstop": true,
 	"crosshair": true,
 	"volume": 1.0,
@@ -61,6 +63,59 @@ func save_cfg() -> void:
 
 
 # ---------------------------------------------------------------- UI
+## 造扁平样式盒：底色 + 描边 + 小圆角，贴合深底 + 铜金的硬朗调性。
+func _sb(bg: Color, border: Color, bw: int, radius: int) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.border_width_left = bw
+	s.border_width_right = bw
+	s.border_width_top = bw
+	s.border_width_bottom = bw
+	s.corner_radius_top_left = radius
+	s.corner_radius_top_right = radius
+	s.corner_radius_bottom_left = radius
+	s.corner_radius_bottom_right = radius
+	s.content_margin_left = 10.0
+	s.content_margin_right = 10.0
+	s.content_margin_top = 4.0
+	s.content_margin_bottom = 4.0
+	return s
+
+
+## 统一样式：替掉 Godot 默认主题的蓝灰高亮，给按钮/滑块/页签四态与焦点环。
+func _install_widget_theme(th: Theme) -> void:
+	var normal := _sb(Color(0.12, 0.14, 0.18, 0.95), Color(0.45, 0.48, 0.55, 0.55), 1, 4)
+	var hover := _sb(Color(0.20, 0.17, 0.12, 0.98), Color(1.0, 0.80, 0.36, 0.85), 1, 4)
+	var pressed := _sb(Color(0.32, 0.22, 0.10, 1.0), Color(1.0, 0.86, 0.42, 1.0), 2, 4)
+	var focus := _sb(Color(0, 0, 0, 0), Color(1.0, 0.86, 0.42, 1.0), 2, 4)
+	for t: String in ["Button", "CheckButton", "OptionButton"]:
+		th.set_stylebox("normal", t, normal)
+		th.set_stylebox("hover", t, hover)
+		th.set_stylebox("pressed", t, pressed)
+		th.set_stylebox("focus", t, focus)
+		th.set_color("font_color", t, Color(0.92, 0.94, 0.98))
+		th.set_color("font_hover_color", t, Color(1.0, 0.92, 0.66))
+		th.set_color("font_pressed_color", t, Color(1.0, 0.98, 0.90))
+		th.set_color("font_focus_color", t, Color(1.0, 0.92, 0.66))
+
+	# HSlider：暗轨道 + 铜金滑块，focus 描边环让键盘/手柄能看清焦点
+	th.set_stylebox("slider", "HSlider", _sb(Color(0.06, 0.07, 0.09, 0.95), Color(0.40, 0.42, 0.48, 0.5), 1, 3))
+	var grab := _sb(Color(1.0, 0.80, 0.34), Color(1.0, 0.94, 0.72), 1, 3)
+	grab.content_margin_left = 2.0
+	grab.content_margin_right = 2.0
+	grab.content_margin_top = 2.0
+	grab.content_margin_bottom = 2.0
+	th.set_stylebox("grabber", "HSlider", grab)
+	th.set_stylebox("grabber_highlight", "HSlider", _sb(Color(1.0, 0.88, 0.48), Color(1, 1, 1, 0.9), 1, 3))
+	th.set_stylebox("focus", "HSlider", focus)
+
+	# TabContainer 页签：选中铜金、未选中深灰
+	th.set_stylebox("tab_selected", "TabContainer", _sb(Color(0.20, 0.16, 0.10, 1.0), Color(1.0, 0.80, 0.36, 0.9), 1, 4))
+	th.set_stylebox("tab_unselected", "TabContainer", _sb(Color(0.10, 0.11, 0.14, 0.9), Color(0.40, 0.42, 0.48, 0.4), 1, 4))
+	th.set_stylebox("panel", "TabContainer", _sb(Color(0.07, 0.08, 0.10, 0.9), Color(0.40, 0.42, 0.48, 0.35), 1, 4))
+
+
 func _build() -> void:
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -68,6 +123,7 @@ func _build() -> void:
 	var th := Theme.new()
 	th.default_font = _font
 	th.default_font_size = 20
+	_install_widget_theme(th)
 	_root.theme = th
 	add_child(_root)
 
@@ -77,10 +133,30 @@ func _build() -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(dim)
 
+	# 面板居中：锚点保证宽高比变化时不会偏左、底部按钮不会被裁掉
 	var panel := PanelContainer.new()
-	panel.position = Vector2(215, 66)
-	panel.size = Vector2(850, 588)
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -425.0
+	panel.offset_top = -294.0
+	panel.offset_right = 425.0
+	panel.offset_bottom = 294.0
 	_root.add_child(panel)
+
+	# 面板四角铜金括号：与 panel 同锚点同尺寸，绘制在面板之上但不压内容
+	var corners := HudPlateScript.new()
+	corners.corners_only = true
+	corners.anchor_left = 0.5
+	corners.anchor_top = 0.5
+	corners.anchor_right = 0.5
+	corners.anchor_bottom = 0.5
+	corners.offset_left = -425.0
+	corners.offset_top = -294.0
+	corners.offset_right = 425.0
+	corners.offset_bottom = 294.0
+	_root.add_child(corners)
 
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -93,6 +169,13 @@ func _build() -> void:
 
 	var head := HBoxContainer.new()
 	vb.add_child(head)
+	var head_ico := HudPlateScript.new()      # 标题蛋形图标，与 HUD 同源
+	head_ico.draw_frame = false
+	head_ico.icon_kind = &"egg"
+	head_ico.icon_at = Vector2(13.0, 13.0)
+	head_ico.icon_scale = 0.9
+	head_ico.custom_minimum_size = Vector2(26.0, 26.0)
+	head.add_child(head_ico)
 	var title := Label.new()
 	title.text = "设  置"
 	title.add_theme_font_size_override("font_size", 30)
@@ -102,9 +185,17 @@ func _build() -> void:
 	head.add_child(sp)
 	var hint := Label.new()
 	hint.text = "Esc 关闭并继续"
-	hint.modulate = Color(1, 1, 1, 0.55)
+	hint.modulate = Color(1, 1, 1, 0.75)
 	hint.add_theme_font_size_override("font_size", 17)
 	head.add_child(hint)
+
+	# 铜金分隔线：替代系统灰 HSeparator
+	var hsep := HSeparator.new()
+	var sl := StyleBoxLine.new()
+	sl.color = Color(1.0, 0.80, 0.36, 0.55)
+	sl.thickness = 1
+	hsep.add_theme_stylebox_override("separator", sl)
+	vb.add_child(hsep)
 
 	_tabs = TabContainer.new()
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -115,8 +206,12 @@ func _build() -> void:
 	_build_control(_page("操作"))
 	_build_audio(_page("音频"))
 	_build_video(_page("画面"))
+	# 页签图标：TabContainer 只吃 Texture2D，用 _tab_icon 把 16×16 体素字形烘成贴图
+	var kinds: Array[StringName] = [&"feel", &"control", &"audio", &"video"]
 	for i in _tabs.get_tab_count():
 		_tabs.set_tab_title(i, _tabs.get_child(i).name)
+		if i < kinds.size():
+			_tabs.set_tab_icon(i, _tab_icon(kinds[i]))
 
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 12)
@@ -140,16 +235,34 @@ func _page(nm: String) -> VBoxContainer:
 func _btn(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(0, 40)
+	b.custom_minimum_size = Vector2(0, 44)
 	b.add_theme_font_size_override("font_size", 20)
+	b.mouse_entered.connect(func() -> void: _tint_btn(b, true))
+	b.mouse_exited.connect(func() -> void: _tint_btn(b, false))
 	b.pressed.connect(cb)
 	return b
+
+
+## hover 亮度过渡：复用同一个 tween，重进时掐掉旧的，避免叠加。
+func _tint_btn(b: Button, on: bool) -> void:
+	if b.has_meta("hover_tw"):
+		var old = b.get_meta("hover_tw")
+		if old is Tween and (old as Tween).is_valid():
+			(old as Tween).kill()
+	var tw := create_tween()
+	tw.tween_property(b, "modulate", Color(1.06, 1.04, 0.96) if on else Color.WHITE, 0.12).set_trans(Tween.TRANS_SINE)
+	b.set_meta("hover_tw", tw)
 
 
 func _row_label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
+	# 关键：不开任意断行时，Label 的最小宽度 = 整串文字宽度，
+	# 长标签会把 HBox 撑大 → PanelContainer 跟着撑出屏幕，滑块和底部按钮全被裁掉。
+	# 固定 200 宽 + 任意断行：标签只占固定列宽，超长说明换行显示，面板宽度恒定。
 	l.custom_minimum_size = Vector2(200, 0)
+	l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	l.size_flags_horizontal = Control.SIZE_FILL
 	l.add_theme_font_size_override("font_size", 20)
 	return l
 
@@ -202,10 +315,13 @@ func _check(page: VBoxContainer, key: String, nm: String) -> void:
 func _build_feel(p: VBoxContainer) -> void:
 	_slider(p, "fov", "视野 FOV", 60.0, 110.0, 1.0, func(x: float) -> String: return "%d°" % int(x))
 	_slider(p, "recoil", "后坐力强度", 0.0, 1.5, 0.05, func(x: float) -> String: return "%d%%" % int(x * 100.0))
+	# 标签只写短名，括号里的解释交给下面两行常驻说明 —— 长标签会把整行撑宽
+	_slider(p, "aim_recoil", "后坐力影响弹道", 0.0, 1.0, 0.01,
+		func(x: float) -> String: return "%d%%" % int(x * 100.0))
 	_check(p, "hitstop", "命中顿帧（打中/打死时的时间停顿）")
 	var tip := Label.new()
-	tip.text = "顿帧关掉之后手感会变「软」，但连续射击时画面更稳。"
-	tip.modulate = Color(1, 1, 1, 0.5)
+	tip.text = "顿帧关掉之后手感会变「软」，但连续射击时画面更稳。\n弹道影响默认 1：子弹跟枪口硬核压枪；调到 0 则判定最稳。"
+	tip.modulate = Color(1, 1, 1, 0.72)
 	tip.add_theme_font_size_override("font_size", 16)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	p.add_child(tip)
@@ -222,7 +338,7 @@ func _build_control(p: VBoxContainer) -> void:
 	keys.text = "WASD 移动    Shift 冲刺    空格 跳跃\n" \
 		+ "左键 射击/挥刀    R 换弹\n" \
 		+ "1–5 / 滚轮 选格    Q 丢掉手上这件    E 吃 / 放 Boss 蛋\nF 开门、买货、烹饪、丢收鸡笼或拾取    M 静音    Esc 设置"
-	keys.modulate = Color(1, 1, 1, 0.62)
+	keys.modulate = Color(1, 1, 1, 0.78)
 	keys.add_theme_font_size_override("font_size", 17)
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	p.add_child(keys)
@@ -291,6 +407,47 @@ func close() -> void:
 	save_cfg()
 	visible = false
 	closed.emit()
+
+
+## 把 16×16 体素字形烘成贴图，供 TabContainer.set_tab_icon 使用
+func _tab_icon(kind: StringName) -> Texture2D:
+	var im := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	im.fill(Color(0, 0, 0, 0))
+	var g := Color(1.0, 0.82, 0.38)
+	match kind:
+		&"feel":     # 准星（带缺口十字）
+			_tab_rect(im, 7, 1, 9, 6, g)
+			_tab_rect(im, 7, 10, 9, 15, g)
+			_tab_rect(im, 1, 7, 6, 9, g)
+			_tab_rect(im, 10, 7, 15, 9, g)
+		&"control":  # 方向键（实心粗十字）
+			_tab_rect(im, 6, 2, 10, 14, g)
+			_tab_rect(im, 2, 6, 14, 10, g)
+		&"audio":    # 喇叭 + 声波
+			_tab_rect(im, 2, 6, 5, 10, g)
+			_tab_rect(im, 5, 4, 8, 12, g)
+			_tab_rect(im, 9, 5, 11, 11, g)
+			_tab_rect(im, 12, 3, 14, 13, g)
+		&"video":    # 显示器描边 + 底座
+			_tab_rect(im, 1, 2, 15, 3, g)
+			_tab_rect(im, 1, 11, 15, 12, g)
+			_tab_rect(im, 1, 2, 2, 12, g)
+			_tab_rect(im, 14, 2, 15, 12, g)
+			_tab_rect(im, 6, 12, 10, 14, g)
+		_:
+			_tab_rect(im, 6, 6, 10, 10, g)
+	return ImageTexture.create_from_image(im)
+
+
+func _tab_px(im: Image, x: int, y: int, c: Color) -> void:
+	if x >= 0 and x < 16 and y >= 0 and y < 16:
+		im.set_pixel(x, y, c)
+
+
+func _tab_rect(im: Image, x0: int, y0: int, x1: int, y1: int, c: Color) -> void:
+	for y in range(y0, y1):
+		for x in range(x0, x1):
+			_tab_px(im, x, y, c)
 
 
 func _pick_font() -> Font:
