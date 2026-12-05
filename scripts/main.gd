@@ -13,7 +13,9 @@ const SettingsMenuScript := preload("res://scripts/settings_menu.gd")
 const HitFxScript := preload("res://scripts/hit_fx.gd")
 const CrosshairScript := preload("res://scripts/crosshair.gd")
 const HotbarScript := preload("res://scripts/hotbar.gd")
-const BossEggScript := preload("res://scripts/boss_egg.gd")
+const BossIncubatorScript := preload("res://scripts/boss_incubator.gd")
+const ChickenCageScript := preload("res://scripts/chicken_cage.gd")
+const SharkGrenadeScript := preload("res://scripts/shark_grenade.gd")
 const SharkScript := preload("res://scripts/shark_chicken.gd")
 const PetScript := preload("res://scripts/pet_shark.gd")
 const PickupScript := preload("res://scripts/pickup.gd")
@@ -25,6 +27,8 @@ const QUOTA_GROWTH := 1.15
 const ENTITY_CAP := 64
 const EGG_HARD_CAP := 26
 const CHICKEN_HP := 25
+const CHICKEN_SPEED_BOOST := 1.2   # 全体鸡移速 +20%（难度上调）
+const SMART_CHICKEN_CHANCE := 0.18 # 普通鸡里有 18% 孵成「开智鸡」
 const HEADSHOT_MULT := 1.5     # 爆头伤害倍率：手枪 25 → 38，步枪 42 → 63
 const BULLET_DMG := 25
 const FEAST_RANGE := 1.45
@@ -61,23 +65,39 @@ const COIN_EAT := 2               # 吃掉一颗蛋
 const SHOP_RANGE := 4.2           # 站多近能跟骷髅老板说话
 const SHOP_AIM_SLACK := 1.15      # 瞄准球的宽容倍率：准星擦着边也算「对着」
 const PAN_COST := 50              # 平底锅（买完商店旁出现烤炉）
-const BOSS_EGG_COST := 150        # Boss 蛋（丢出去孵一只敌对鲨鱼鸡 Boss）
+const BOSS_EGG_COST := 150        # Boss 蛋（放地上孵 3 分钟，孵出一只敌对鲨鱼鸡 Boss）
+const CAGE_COST := 120            # 鸡笼（丢出去扣住一只鸡，可以反复回收）
+const CAGE_RETRIEVE_RANGE := 2.6  # 走多近能按 F 把地上的鸡笼收回来
 
-## ---- 物品栏：4 格，枪和蛋混着放 ----
-const BAG_SLOTS := 4
+## ---- 物品栏：5 格，枪和蛋混着放 ----
+const BAG_SLOTS := 5
 const ITEM_EGG := "egg"               # 鸡窝里捡的生蛋：只能上锅，不能直接换成钱
 const ITEM_FRIED := "fried"           # 煎蛋：上锅即时出餐，只回血
-const ITEM_BOSS_EGG := "boss_egg"     # 敌对：扔出去孵 Boss
-const ITEM_PET_EGG := "pet_egg"       # 宠物：扔出去孵小鲨鱼鸡，帮玩家打鸡
-const GUNS := ["pistol", "knife", "rifle"]
-const BAG_STACK := {ITEM_EGG: 9, ITEM_FRIED: 9, ITEM_BOSS_EGG: 9, ITEM_PET_EGG: 9}   # 只有蛋能叠，枪一格一把
+const ITEM_BOSS_EGG := "boss_egg"     # 召唤蛋：骷髅摊 150 买，按 E 放地上孵化 3 分钟
+const ITEM_PET_EGG := "pet_egg"       # 鲨鱼鸡宝宝蛋：打死 Boss 掉落，基因站 / 装备站的兑换材料
+const ITEM_SHARK_GUN := "shark_gun"   # 装备兑换站换的鲨鱼榴弹
+const ITEM_CAGE := "cage"             # 鸡笼：骷髅摊 120 买，手持按 F 丢出去扣鸡
+const GUNS := ["pistol", "knife", "rifle", ITEM_SHARK_GUN]
+const BAG_STACK := {ITEM_EGG: 9, ITEM_FRIED: 9, ITEM_BOSS_EGG: 9, ITEM_PET_EGG: 9, ITEM_CAGE: 1}   # 蛋能叠，枪和鸡笼一格一件
 const SWITCH_CD := 0.2                # 切枪冷却：连续切刀不再刷新挥刀间隔（防止攻速叠加）
 
 ## ---- 鲨鱼鸡 Boss ----
-const BOSS_COIN_DROP := 200       # 击杀奖励金币
-const BOSS_EGG_DROP := 1          # 击杀掉落「宠物鲨鱼蛋」（打死它，它的崽跟你走）
+## 击杀掉「鲨鱼鸡宝宝蛋」（升级材料），金币按这颗召唤蛋售价的一半返还。
+## 以后加第二种 Boss 时，把这里换成 "按 boss 类型取 BOSS_EGG_COST / 2" 即可，别写死成 200。
+const BOSS_COIN_DROP := BOSS_EGG_COST / 2   # 75：Boss 蛋 150 的一半
+const BOSS_BABY_EGG_DROP := 1     # 击杀掉落 1 颗「鲨鱼鸡宝宝蛋」——它才是升级材料
 const PET_MAX := 2                # 同时最多带两只宠物鲨鱼鸡
 const PICKUP_RANGE := 2.0         # 走到多近自动捡起掉落物
+
+## ---- 基因药剂（基因提取站）----
+## 每瓶永久：生命上限 +10%、伤害 +7%、移速 +8%，单局最多 5 瓶。
+const GENE_MAX := 5
+const GENE_HP_STEP := 0.10
+const GENE_DMG_STEP := 0.07
+const GENE_SPD_STEP := 0.08
+
+## ---- 功能站 ----
+const STATION_RANGE := 3.4        # 站多近能操作基因站 / 装备站
 
 ## ---- 烤炉 ----
 const OVEN_RANGE := 3.6           # 站多近能往锅里放蛋
@@ -127,15 +147,19 @@ var has_pan := false           # 买了平底锅（烤炉的解锁条件）
 var kills := 0
 var egg_kills := 0
 var survived := 0.0
+var gene_level := 0             # 已注射的基因药剂瓶数（0–GENE_MAX），每局重置
+## 每种 Boss 是否已经被击杀过：宝宝蛋只在「首杀」掉落（键 = boss_kind，每局重置）
+var boss_first_kill := {}
 
 var eggs: Array = []
 var chickens: Array = []
 var corpses: Array = []
 var nests: Array = []
-var thrown_eggs: Array = []      # 正在飞的蛋（敌对 Boss 蛋 / 宠物蛋）
+var incubators: Array = []       # 摆在地上正在孵的 Boss 蛋（见 boss_incubator.gd）
+var cages: Array = []            # 场上的鸡笼（飞行中 / 已扣住鸡，见 chicken_cage.gd）
 var sharks: Array = []           # 场上的敌对鲨鱼鸡 Boss
 var pets: Array = []             # 玩家的宠物鲨鱼鸡
-var pickups: Array = []          # 地上的掉落物（金币 / 宠物蛋）
+var pickups: Array = []          # 地上的掉落物（金币 / 鲨鱼鸡宝宝蛋）
 
 var ammo := MAG
 var reloading := 0.0
@@ -155,18 +179,18 @@ var no_capture := false
 var _capture_log_t := 0.0
 ## 配合 --verify-capture：每秒打印一次鼠标模式，用来验收"测试不抢鼠标"
 var verify_capture := false
-# ---- 物品栏：4 格，[{"id": 物品键, "n": 数量}]，空格是 id==""
+# ---- 物品栏：5 格，[{"id": 物品键, "n": 数量}]，空格是 id==""
 var inventory := preload("res://scripts/inventory.gd").new(BAG_STACK)
 var bag: Array:
 	get:
 		return inventory.bag
 var slot := 0
-var mag_by := {"pistol": 12, "knife": 0, "rifle": 30}
+var mag_by := {"pistol": 12, "knife": 0, "rifle": 30, ITEM_SHARK_GUN: 4}
 var weapon_view: Node3D = null
 var rifle_pickup: Node3D = null
 var rifle_spawned := false
 var waiting_clear := false     # 第 3 天起：时间到了但场上没清空
-var hotbar: Control            # 屏幕下方四格物品栏
+var hotbar: Control            # 屏幕下方五格物品栏
 var _hotbar_needs_sync := true
 var _boss_box: Control
 var _boss_bar: ColorRect
@@ -217,7 +241,7 @@ func _ready() -> void:
 
 	world = WorldScript.new()
 	world.name = "World"
-	world.set_shop_prices(PAN_COST, BOSS_EGG_COST)   # 价签数字和扣钱用同一份
+	world.set_shop_prices(PAN_COST, BOSS_EGG_COST, CAGE_COST)   # 价签数字和扣钱用同一份
 	add_child(world)
 	world.build(20261126)
 	player = PlayerScript.new()
@@ -588,7 +612,7 @@ func _setup_hud() -> void:
 	_lb_ammo = _mk_label("AMMO 12 / ∞", Vector2(1046, 668), 22)
 	hud.add_child(_lb_ammo)
 
-	# 四格物品栏：屏幕下方正中，枪和蛋混装（状态由 _hotbar_sync 每帧喂进来）
+	# 五格物品栏：屏幕下方正中，枪 / 蛋 / 鸡笼混装（状态由 _hotbar_sync 每帧喂进来）
 	hotbar = HotbarScript.new()
 	hotbar.name = "Hotbar"
 	hud.add_child(hotbar)
@@ -693,8 +717,8 @@ void fragment() {
 	_overlay.add_child(_ov_title)
 
 	# 说明文字从 8 行涨到 12 行（商店那两行 + 操作那行），高度要跟上，不然会压到「点击开始」
-	_ov_body = _mk_label("", Vector2(340, 252), 20)
-	_ov_body.size = Vector2(600, 330)
+	_ov_body = _mk_label("", Vector2(260, 236), 16)
+	_ov_body.size = Vector2(760, 380)
 	_ov_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_overlay.add_child(_ov_body)
 
@@ -741,7 +765,7 @@ func _show_menu() -> void:
 	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_overlay.visible = true
 	_ov_title.text = "EGG WARS"
-	_ov_body.text = "八间石室，每间四个鸡窝。\n蛋会在 3–8 秒后孵化，趁早打碎它，或者在孵出来前按 F 收进物品栏。\n收来的生蛋拿去烤炉按 F 一按就出煎蛋：+30 HP，不加分也不加金币。\n煎蛋先放物品栏；栏满了就码在锅旁的木桌上（最多 9 个），腾出格子再按 F 取回。\n石门花 1 积分，开了就常开。\n第三关起必须清场才能进入下一天。\n\n广场西墙边的骷髅摊：货摆在货架上，走近用准星对准、按 F 直接买\n铸铁平底锅 50（买完多一个烤炉）· Boss 蛋 150（扔出去孵敌对鲨鱼鸡）\n打死鲨鱼鸡会掉「宠物鲨鱼蛋」—— 扔出去孵一只帮你打鸡的小鲨鱼\n\nWASD 移动 · 鼠标瞄准 · 左键射击 · Shift 冲刺 · 空格跳 · R 换弹\n1–4 / 滚轮 切物品栏（切枪有 0.2 秒冷却）· F 买货 / 煎蛋 / 开门 / 收蛋\nE 吃蛋 · Q 使用手上的东西（煎蛋吃掉 / 蛋扔出去）· M 静音"
+	_ov_body.text = "八间石室，每间四个鸡窝。蛋 3–8 秒孵化，趁早打碎，或按 F 收进物品栏。\n生蛋拿去烤炉按 F 出煎蛋：+30 HP；栏满就码在锅旁木桌上（最多 9 个）。\n石门 1 积分，开了常开；第三关起必须清场才能进入下一天。\n\n广场西墙 · 骷髅摊：平底锅 50 · Boss 蛋 150 · 鸡笼 120\nBoss 蛋按 E 放地上，3 分钟破壳；用枪打它加速（步枪 -5 秒 / 手枪 -3 秒）\n鸡笼手持按 F 丢出，倒扣住一只鸡（无限时）；走近按 F 收回\n打死召唤的鲨鱼鸡：掉 75 金币；每种 Boss 首杀再掉 1 颗宝宝蛋\n\n基因提取站（1 宝宝蛋）：孵宠物 / 换药剂（生命 +10%、伤害 +7%、移速 +8%）\n装备兑换站（1 宝宝蛋）：换鲨鱼榴弹（弹跳小鲨鱼，咬住鸡咀嚼 3 秒）\n\nWASD 移动 · 左键射击 · Shift 冲刺 · 空格跳 · R 换弹 · M 静音\n1–5 / 滚轮 切物品栏 · F 买货 / 兑换 / 煎蛋 / 开门 / 收蛋 / 丢收鸡笼\n只有手持那格能用 · E 吃 / 放 Boss 蛋 · Q 丢掉手上这件"
 	_ov_hint.text = "点击开始"
 
 
@@ -784,6 +808,12 @@ func _start_game() -> void:
 	reloading = 0.0
 	fire_cd = 0.0
 	switch_cd = 0.0
+	# 基因强化是单局成长：重开一局清零，避免越死越强
+	gene_level = 0
+	# 每种 Boss 的「首杀」也按局算：新一局第一只还是掉宝宝蛋
+	boss_first_kill.clear()
+	player.max_hp = 100
+	player.speed_mult = 1.0
 	player.hp = player.max_hp
 	player.alive = true
 	var sp: Vector3 = world.spawn_point()
@@ -882,15 +912,17 @@ func _release_mouse() -> void:
 		_show_tip("鼠标已释放 · 点画面继续瞄准", Color(1.0, 0.92, 0.45), 0.14, 2)
 
 
-# ---------------------------------------------------------------- 物品栏（4 格）
-## 四格混装：枪（手枪 / 小刀 / 步枪）占一格，蛋（Boss 蛋 / 宠物蛋）可以叠。
-## 数字键 1–4 直接跳格，滚轮按「非空」循环；Q 用掉手上那颗蛋。
+# ---------------------------------------------------------------- 物品栏（5 格）
+## 五格混装：枪（手枪 / 小刀 / 步枪 / 鲨鱼榴弹）和鸡笼各占一格，蛋可以叠。
+## 数字键 1–5 直接跳格，滚轮按「非空」循环。
+## 规则：只有手上那格能被「用掉」——吃蛋 / 煎蛋 / 兑换 / 放 Boss 蛋都只扣手持那格；
+## Q 把手上这件丢到地上。
 func _bag_init() -> void:
 	inventory.reset(BAG_SLOTS)
 	_hotbar_dirty()
 	slot = 0
 	switch_cd = 0.0
-	mag_by = {"pistol": 12, "knife": 0, "rifle": 30}
+	mag_by = {"pistol": 12, "knife": 0, "rifle": 30, ITEM_SHARK_GUN: 4}
 	ammo = int(WeaponViewScript.DEFS["pistol"]["mag"])
 	_hand_refresh()
 
@@ -951,8 +983,9 @@ func _bag_room(id: String) -> int:
 ## 塞东西：先叠同种，再从当前格 / 第一个空格找地方。
 ## 返回最后一个落点格子（一个都塞不下返回 -1）。
 ## 关键：n 比一格容量大时会继续往下一格放 —— 旧版只填「剩余容量」就 return，多出来的直接吃掉。
-func _bag_add(id: String, n: int = 1) -> int:
-	var at := inventory.add_item(id, n, slot)
+## use_slot = false：商店发货 / 站点兑换，宁可放进别的空格，也不顶掉手上那格。
+func _bag_add(id: String, n: int = 1, use_slot: bool = true) -> int:
+	var at := inventory.add_item(id, n, slot, use_slot)
 	if at >= 0:
 		_hotbar_dirty()
 		_hotbar_flash(at)
@@ -974,6 +1007,9 @@ func _hand_refresh(reset_cd: bool = true) -> void:
 	if _is_gun(id):
 		weapon_view.show_weapon(id)
 		ammo = int(mag_by.get(id, int(WeaponViewScript.DEFS[id]["mag"])))
+	elif id == ITEM_CAGE:
+		weapon_view.show_weapon("cage")     # 手上拎着篮子，不是空手
+		ammo = 0
 	else:
 		weapon_view.show_weapon("")      # 拿着蛋 / 空手：手上不显示枪
 		ammo = 0
@@ -1140,10 +1176,15 @@ func _clear_all() -> void:
 	eggs.clear()
 	chickens.clear()
 	corpses.clear()
-	for e in thrown_eggs:
+	for e in incubators:
 		if is_instance_valid(e):
 			e.queue_free()
-	thrown_eggs.clear()
+	incubators.clear()
+	for cg in cages:
+		if is_instance_valid(cg):
+			cg.release()
+			cg.queue_free()
+	cages.clear()
 	for s in sharks:
 		if is_instance_valid(s):
 			s.queue_free()
@@ -1190,7 +1231,7 @@ func _input(event: InputEvent) -> void:
 			var m: bool = audio.toggle_mute()
 			_show_tip("已静音（按 M 恢复）" if m else "已恢复声音", Color(1.0, 0.92, 0.45), 1.0, 2)
 		elif event.keycode == KEY_E and mode == "playing" and not event.echo:
-			_try_eat()
+			_try_e_action()
 		elif event.keycode == KEY_1 and mode == "playing" and not event.echo:
 			_switch_slot(0)
 		elif event.keycode == KEY_2 and mode == "playing" and not event.echo:
@@ -1199,9 +1240,15 @@ func _input(event: InputEvent) -> void:
 			_switch_slot(2)
 		elif event.keycode == KEY_4 and mode == "playing" and not event.echo:
 			_switch_slot(3)
+		elif event.keycode == KEY_5 and mode == "playing" and not event.echo:
+			_switch_slot(4)
 		elif event.keycode == KEY_F and mode == "playing" and not event.echo:
-			# F 是「和身边的东西打交道」：货架 > 烤炉 > 石门 > 收蛋 > 地上的枪
+			# F 是「和身边的东西打交道」：鸡笼 > 货架 > 功能站 > 烤炉 > 石门 > 收蛋 > 地上的枪
+			if _try_cage_action():
+				return
 			if _try_shop():
+				return
+			if _try_station():
 				return
 			if _try_oven():
 				return
@@ -1211,7 +1258,7 @@ func _input(event: InputEvent) -> void:
 				return
 			_try_pickup()
 		elif event.keycode == KEY_Q and mode == "playing" and not event.echo:
-			_use_held()
+			_drop_held()
 
 
 # ---------------------------------------------------------------- 骷髅商店（货架）
@@ -1263,6 +1310,20 @@ func _look_at_item(kind: String) -> void:
 		player.look_at_point(node.global_position + Vector3(0, 0.22, 0))
 
 
+## 站在站点前 / 调试时：把视线直接对准某个交互点
+func _look_at_station(kind: String) -> void:
+	if world == null or player == null:
+		return
+	for it in world.station_items:
+		if String(it["kind"]) != kind:
+			continue
+		var node: Node3D = it["node"]
+		if node == null or not is_instance_valid(node):
+			return
+		player.look_at_point(node.global_position + Vector3(0, 0.18, 0))
+		return
+
+
 ## 站在柜台前 + 准星对着某件货 → 按 F 买下。返回是否成交
 func _try_shop() -> bool:
 	if mode != "playing" or world == null or player == null:
@@ -1304,13 +1365,49 @@ func _buy_item(kind: String) -> bool:
 				audio.play("no", 0.5)
 				return false
 			coins -= BOSS_EGG_COST
-			_bag_add(ITEM_BOSS_EGG, 1)
+			var at_egg: int = _bag_add(ITEM_BOSS_EGG, 1, false)
 			world.shop_nod()
 			audio.play("ice", 0.55, 0.85)
-			_show_tip("Boss 蛋到手 · 按 Q 扔出去，离自己远点", Color(1.0, 0.72, 0.42), 2.2, 2)
+			_show_tip("Boss 蛋到手 · 放进第 %d 格 · 选中它按 E 放地上孵化" % (at_egg + 1),
+				Color(1.0, 0.72, 0.42), 2.4, 2)
+		"cage":
+			if _has_cage():
+				_show_tip("已经有一只鸡笼了 · 用完记得按 F 收回来，别丢在半路",
+					Color(1.0, 0.86, 0.45), 1.6, 2)
+				audio.play("no", 0.5)
+				return false
+			if _bag_room(ITEM_CAGE) <= 0:
+				_show_tip("物品栏塞满了 · 先腾一格", Color(1.0, 0.55, 0.42), 1.2, 2)
+				audio.play("no", 0.5)
+				return false
+			if coins < CAGE_COST:
+				_show_tip("鸡笼 %d 金币，你差 %d。" % [CAGE_COST, CAGE_COST - coins],
+					Color(1.0, 0.55, 0.42), 1.2, 2)
+				audio.play("no", 0.5)
+				return false
+			coins -= CAGE_COST
+			var at_cg: int = _bag_add(ITEM_CAGE, 1, false)
+			world.shop_nod()
+			audio.play("knock", 0.7, 1.15)
+			audio.play("metal_drop", 0.4, 1.8)
+			_show_tip("鸡笼到手（第 %d 格）· 手持按 F 丢出去，走近再按 F 收回" % (at_cg + 1),
+				Color(1.0, 0.84, 0.45), 2.6, 2)
 		_:
 			return false
 	return true
+
+
+## 篮子是唯一的：在栏里、已经摆在地上、或者被丢在地上没捡，都不再卖第二个
+func _has_cage() -> bool:
+	if _bag_count(ITEM_CAGE) > 0:
+		return true
+	for cg in cages:
+		if is_instance_valid(cg):
+			return true
+	for p in pickups:
+		if is_instance_valid(p) and not p.picked and p.kind == ITEM_CAGE:
+			return true
+	return false
 
 
 ## 每帧：骷髅转头、货轻轻浮、被瞄准的货光环变亮；靠近时底部一直在教你按 F
@@ -1326,7 +1423,12 @@ func _update_shop(delta: float) -> void:
 			var tail := "已售罄" if has_pan else "%d 金币" % PAN_COST
 			_show_tip("［F］铸铁平底锅 · %s" % tail, Color(1.0, 0.86, 0.45), 0.14, 1)
 		elif aim == "boss_egg":
-			_show_tip("［F］Boss 蛋 · %d 金币" % BOSS_EGG_COST, Color(1.0, 0.72, 0.42), 0.14, 1)
+			_show_tip("［F］Boss 蛋 · %d 金币 · 放地上孵 3 分钟召唤鲨鱼鸡" % BOSS_EGG_COST,
+				Color(1.0, 0.72, 0.42), 0.14, 1)
+		elif aim == "cage":
+			var cage_tail := "已拥有" if _has_cage() else "%d 金币" % CAGE_COST
+			_show_tip("［F］鸡笼 · %s · 丢出去扣住鸡，可反复收回" % cage_tail,
+				Color(1.0, 0.84, 0.45), 0.14, 1)
 		else:
 			_show_tip("骷髅摊 · 准星对准货架上的货按 F 买 · 金币 %d" % coins,
 				Color(1.0, 0.86, 0.45), 0.14, 1)
@@ -1337,98 +1439,400 @@ func _update_shop(delta: float) -> void:
 			var on_table: int = world.table_count()
 			if on_table > 0 and _bag_room(ITEM_FRIED) > 0:
 				_show_tip("［F］取回桌上的 %d 个煎蛋" % on_table, Color(1.0, 0.86, 0.45), 0.14, 1)
-			elif _bag_find(ITEM_EGG) >= 0 or _nearest_egg(7.0) != null:
+			elif (_bag_id(slot) == ITEM_EGG and _bag_n(slot) > 0) or _nearest_egg(7.0) != null:
 				_show_tip("［F］煎一颗蛋（即时出锅）· 桌上 %d / %d" % [on_table, world.table_cap()],
 					Color(1.0, 0.78, 0.45), 0.14, 1)
+			elif _bag_find(ITEM_EGG) >= 0:
+				_show_tip("烤炉 · 要先把生鸡蛋切到手上（1–5）才能煎", Color(1.0, 0.78, 0.45), 0.14, 1)
 			else:
 				_show_tip("烤炉 · 没有生蛋了，去鸡窝收几颗", Color(1.0, 0.78, 0.45), 0.14, 1)
 
 
-# ---------------------------------------------------------------- 蛋（敌对 Boss / 宠物）
-## 按 Q：用掉手上那颗蛋。Boss 蛋孵敌人、宠物蛋孵伙伴，别的物品用不了。
-func _use_held() -> bool:
-	if mode != "playing" or player == null:
-		return false
-	var id: String = _bag_id(slot)
-	if id == ITEM_BOSS_EGG:
-		return _throw_egg(false)
-	if id == ITEM_PET_EGG:
-		return _throw_egg(true)
-	if id == ITEM_FRIED:
-		return _eat_bag_fried()
-	if id == ITEM_EGG:
-		_show_tip("生鸡蛋 · 走到烤炉按 F 煎成煎蛋（+%d HP）" % FRIED_HEAL,
-			Color(1.0, 0.92, 0.60), 1.6, 2)
-		return false
-	if id == "":
-		_show_tip("这一格是空的", Color(1.0, 0.86, 0.45), 1.0, 2)
-	else:
-		_show_tip("手上是 %s，按 Q 没用" % String(HotbarScript.NAMES.get(id, id)),
-			Color(1.0, 0.86, 0.45), 1.0, 2)
-	return false
+# ---------------------------------------------------------------- 基因提取站 / 装备兑换站
+## 三个交互点都消耗 1 颗「鲨鱼鸡宝宝蛋」（击杀 Boss 掉落，不是商店那颗召唤蛋）：
+##   gene_pet    孵化舱 → 一只宠物鲨鱼鸡
+##   gene_serum  萃取口 → 一瓶基因药剂（永久强化）
+##   gear_shark  装备架 → 鲨鱼榴弹
+## 判定和货架一样：站得够近 + 准星射线打中交互点的包围球。
+
+func _station_aim() -> String:
+	if world == null or player == null or world.station_items.is_empty():
+		return ""
+	var origin: Vector3 = player.global_position + Vector3(0, PlayerScript.EYE, 0)
+	var dir: Vector3 = _look_dir()
+	var best := ""
+	var best_d := 1e9
+	for it in world.station_items:
+		var node: Node3D = it["node"]
+		if node == null or not is_instance_valid(node):
+			continue
+		var center: Vector3 = node.global_position + Vector3(0, 0.18, 0)
+		var r: float = float(it["radius"]) * SHOP_AIM_SLACK
+		var t: float = _ray_sphere(origin, dir, center, r)
+		if t >= 0.0 and t < best_d:
+			best_d = t
+			best = String(it["kind"])
+	if best_d > STATION_RANGE + 2.5:
+		return ""
+	return best
 
 
-## 扔一颗蛋出去。pet=true → 宠物鲨鱼；false → 敌对 Boss
-func _throw_egg(pet: bool) -> bool:
-	var id: String = ITEM_PET_EGG if pet else ITEM_BOSS_EGG
-	if _bag_count(id) <= 0:
-		_show_tip("没有%s · 去广场西墙边的骷髅摊上买" % ("宠物蛋" if pet else "Boss 蛋"),
-			Color(1.0, 0.72, 0.42), 1.4, 2)
+func _station_pos(kind: String) -> Vector3:
+	return world.gene_pos if kind.begins_with("gene") else world.gear_pos
+
+
+func _try_station() -> bool:
+	if mode != "playing" or world == null or player == null:
 		return false
-	var pending := 0
-	for egg in thrown_eggs:
-		if is_instance_valid(egg) and not egg.hatched_done and egg.pet == pet:
-			pending += 1
-	if not pet and (boss_alive() or pending > 0):
-		_show_tip("场上已经有一只鲨鱼鸡了 · 先解决它", Color(1.0, 0.72, 0.42), 1.4, 2)
+	var kind: String = _station_aim()
+	if kind == "":
 		return false
-	if pet and pets.size() + pending >= PET_MAX:
-		_show_tip("已经带满 %d 只伙伴了" % PET_MAX, Color(1.0, 0.72, 0.42), 1.4, 2)
+	if player.global_position.distance_to(_station_pos(kind)) > STATION_RANGE:
 		return false
-	if _bag_id(slot) == id and _bag_n(slot) > 0:
-		_bag_take(slot, 1)
-	else:
-		_bag_take(_bag_find(id), 1)
-	if _bag_id(slot) == "":
-		_auto_equip()               # 最后一颗蛋用掉 → 自动换回枪，不留空手
-	var cam: Camera3D = player.camera
-	var origin: Vector3 = cam.global_position
-	var fwd: Vector3 = _look_dir()
-	var e = BossEggScript.new()
-	add_child(e)
-	e.setup(world, fwd * 15.0 + Vector3(0, 3.2, 0), pet)
-	e.global_position = origin + fwd * 0.8 + Vector3(0, -0.2, 0)
-	e.hatched.connect(_on_egg_hatched.bind(pet))
-	thrown_eggs.append(e)
-	audio.play("boy_wow", 0.55, 0.82)
-	if pet:
-		_show_tip("宠物蛋出手 · 落地会钻出一只小鲨鱼，替你打鸡", Color(0.45, 1.0, 0.88), 1.8, 2)
-	else:
-		_show_tip("Boss 蛋出手 · 落地会钻出一只鲨鱼鸡", Color(1.0, 0.62, 0.36), 1.6, 2)
+	match kind:
+		"gene_pet":
+			_station_pet()
+		"gene_serum":
+			_station_serum()
+		"gear_shark":
+			_station_weapon()
+		_:
+			return false
 	return true
 
 
-func _update_thrown(delta: float) -> void:
-	if thrown_eggs.is_empty():
+func _station_pet() -> void:
+	if pets.size() >= PET_MAX:
+		_show_tip("已经带满 %d 只伙伴了 · 先让它们顶一阵" % PET_MAX, Color(1.0, 0.72, 0.42), 1.6, 2)
+		audio.play("no", 0.5)
+		return
+	if not _consume_pet_egg():
+		return
+	var at: Vector3 = world.gene_pos + Vector3(0.9, 0.0, 0.9)
+	_spawn_pet(at)
+
+
+func _station_serum() -> void:
+	if gene_level >= GENE_MAX:
+		_show_tip("基因已经榨到极限（%d / %d 瓶）· 再打也没地方接了" % [gene_level, GENE_MAX],
+			Color(1.0, 0.72, 0.42), 1.8, 2)
+		audio.play("no", 0.5)
+		return
+	if not _consume_pet_egg():
+		return
+	_apply_gene()
+
+
+func _station_weapon() -> void:
+	if _bag_count(ITEM_SHARK_GUN) > 0:
+		_show_tip("鲨鱼榴弹已经在栏里了 · 一格只放一把", Color(1.0, 0.72, 0.42), 1.6, 2)
+		audio.play("no", 0.5)
+		return
+	if _bag_room(ITEM_SHARK_GUN) <= 0:
+		_show_tip("物品栏塞满了 · 先腾一格再来换武器", Color(1.0, 0.72, 0.42), 1.6, 2)
+		audio.play("no", 0.5)
+		return
+	if not _consume_pet_egg():
+		return
+	var at_gun: int = _bag_add(ITEM_SHARK_GUN, 1, false)
+	mag_by[ITEM_SHARK_GUN] = int(WeaponViewScript.DEFS[ITEM_SHARK_GUN]["mag"])
+	audio.play("ice", 0.7, 0.72)
+	audio.play("metal_drop", 0.55, 1.5)
+	_show_tip("换到「鲨鱼榴弹」（第 %d 格）· 按 1–5 切过去 · 弹跳小鲨鱼会自己找鸡咬" % (at_gun + 1),
+		Color(1.0, 0.78, 0.42), 2.4, 2)
+
+
+## 扣 1 颗「鲨鱼鸡宝宝蛋」——必须是手上拿着的那一格（别的格里的蛋不会被偷偷用掉）
+func _consume_pet_egg() -> bool:
+	if _bag_id(slot) != ITEM_PET_EGG or _bag_n(slot) <= 0:
+		if _bag_count(ITEM_PET_EGG) > 0:
+			_show_tip("手上要拿着「鲨鱼鸡宝宝蛋」才能兑换 · 按 1–5 选中它",
+				Color(0.45, 1.0, 0.88), 2.2, 2)
+		else:
+			_show_tip("需要 1 颗鲨鱼鸡宝宝蛋 · 每种 Boss 首次被击杀才会掉",
+				Color(0.45, 1.0, 0.88), 2.4, 2)
+		audio.play("no", 0.5)
+		return false
+	_bag_take(slot, 1)
+	if _bag_id(slot) == "":
+		_auto_equip()
+	return true
+
+
+## 基因药剂：生命上限 +10%、伤害 +7%、移速 +8%（每瓶，最多 GENE_MAX 瓶）
+func _apply_gene() -> void:
+	gene_level += 1
+	var old_max: int = player.max_hp
+	player.max_hp = int(round(100.0 * (1.0 + GENE_HP_STEP * float(gene_level))))
+	player.hp = mini(player.max_hp, player.hp + maxi(0, player.max_hp - old_max))
+	player.speed_mult = 1.0 + GENE_SPD_STEP * float(gene_level)
+	audio.play("wow", 0.7, 1.28)
+	audio.play("ice", 0.45, 1.1)
+	_show_tip("基因药剂 %d / %d · 生命上限 %d · 伤害 +%d%% · 移速 +%d%%" % [
+		gene_level, GENE_MAX, player.max_hp,
+		int(round(GENE_DMG_STEP * gene_level * 100.0)),
+		int(round(GENE_SPD_STEP * gene_level * 100.0))],
+		Color(0.55, 1.0, 0.72), 2.6, 2)
+
+
+## 当前伤害倍率（基因药剂）。手枪 / 步枪 / 小刀 / 鲨鱼榴弹统一乘这里。
+func _dmg_mult() -> float:
+	return 1.0 + GENE_DMG_STEP * float(gene_level)
+
+
+## 每帧：交互点浮动 / 光环高亮 / 靠近时的底部提示
+func _update_stations(delta: float) -> void:
+	if world == null or player == null:
+		return
+	world.station_tick(delta)
+	var aim: String = _station_aim()
+	world.station_highlight(aim)
+	var near_gene: bool = player.global_position.distance_to(world.gene_pos) <= STATION_RANGE
+	var near_gear: bool = player.global_position.distance_to(world.gear_pos) <= STATION_RANGE
+	if not near_gene and not near_gear:
+		return
+	# 兑换只认手上那一格：没切到宝宝蛋就先教你切
+	var holding: bool = _bag_id(slot) == ITEM_PET_EGG and _bag_n(slot) > 0
+	var tail := "" if holding else " · 先把宝宝蛋切到手上（1–5）"
+	match aim:
+		"gene_pet":
+			_show_tip("［F］孵化舱 · 1 颗宝宝蛋孵一只宠物（%d / %d）%s" % [pets.size(), PET_MAX, tail],
+				Color(0.45, 1.0, 0.84), 0.14, 1)
+		"gene_serum":
+			_show_tip("［F］基因药剂 · 1 颗宝宝蛋 · 生命 +10%% / 伤害 +7%% / 移速 +8%%（%d / %d）%s" % [
+				gene_level, GENE_MAX, tail], Color(0.55, 1.0, 0.62), 0.14, 1)
+		"gear_shark":
+			_show_tip("［F］鲨鱼榴弹 · 1 颗宝宝蛋 · 会弹跳的小鲨鱼%s" % tail,
+				Color(1.0, 0.78, 0.42), 0.14, 1)
+		_:
+			if near_gene:
+				_show_tip("基因提取站 · 瞄准孵化舱 / 药剂口按 F · 宝宝蛋 %d" % _bag_count(ITEM_PET_EGG),
+					Color(0.55, 1.0, 0.72), 0.14, 1)
+			else:
+				_show_tip("装备兑换站 · 瞄准武器按 F · 宝宝蛋 %d" % _bag_count(ITEM_PET_EGG),
+					Color(1.0, 0.78, 0.42), 0.14, 1)
+
+
+# ---------------------------------------------------------------- Boss 蛋：放置孵化
+## Boss 蛋不直接孵：按 E 放在脚前地上，3 分钟自然破壳；用枪打它会按伤害缩短时间。
+## 孵宠物、换药剂、换武器都要走到广场西侧的两个功能站按 F（消耗宝宝蛋），不在 E 里分流。
+## 按 Q：把手上这一格的东西丢到地上（一次丢 1 个；枪 / 鸡笼整件丢），丢出去 1.5 秒内不自动捡回。
+func _drop_held() -> bool:
+	if mode != "playing" or player == null:
+		return false
+	var id: String = _bag_id(slot)
+	if id == "" or _bag_n(slot) <= 0:
+		_show_tip("这一格是空的 · 没东西可丢", Color(1.0, 0.86, 0.45), 1.0, 2)
+		return false
+	var n: int = _bag_n(slot)
+	var left: int = n - 1
+	if _is_gun(id):
+		mag_by[id] = ammo           # 记住丢出去时还剩几发，捡回来还是这个数
+	_bag_take(slot, 1)
+	if _bag_id(slot) == "":
+		_auto_equip()               # 丢光了就换回枪，别空着手
+	# 落点：脚前 2.4 米（比 2 米的拾取半径远一点，站着不动不会又被吸回来）
+	var fwd: Vector3 = _look_dir()
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	var at: Vector3 = player.global_position + fwd * 2.4
+	_drop_pickup(id, 1, at, true)
+	audio.play("metal_drop", 0.45, 1.9)
+	if left > 0:
+		_show_tip("丢掉 1 个%s · 手上还剩 %d" % [_item_name(id), left], Color(1.0, 0.86, 0.45), 1.4, 2)
+	else:
+		_show_tip("丢掉了%s · 走过去能捡回来" % _item_name(id), Color(1.0, 0.86, 0.45), 1.4, 2)
+	return true
+
+
+## 物品显示名（提示条 / 地上掉落的说明共用）
+func _item_name(id: String) -> String:
+	return String(HotbarScript.NAMES.get(id, id))
+
+
+## 按 E：手上是 Boss 蛋就放地上；宝宝蛋是材料，拦住；其余还是「吃」。
+func _try_e_action() -> void:
+	if mode != "playing" or player == null:
+		return
+	var id: String = _bag_id(slot)
+	if id == ITEM_BOSS_EGG:
+		_place_boss_egg()
+		return
+	if id == ITEM_PET_EGG:
+		_show_tip("宝宝蛋是兑换材料 · 别放地上，拿去基因站 / 装备站按 F",
+			Color(0.45, 1.0, 0.88), 1.8, 2)
+		return
+	_try_eat()
+
+
+## 场上正在孵的那颗蛋（没有就 null）。同一时间只允许一颗，避免一次孵出三只 Boss。
+func _incubating_egg():
+	for e in incubators:
+		if is_instance_valid(e) and not e.done:
+			return e
+	return null
+
+
+## 放一颗 Boss 蛋在脚前地上。返回是否成功（成功才扣物品）
+func _place_boss_egg() -> bool:
+	if _bag_id(slot) != ITEM_BOSS_EGG or _bag_n(slot) <= 0:
+		if _bag_count(ITEM_BOSS_EGG) > 0:
+			_show_tip("手上要拿着 Boss 蛋才能放 · 按 1–5 选中它", Color(1.0, 0.72, 0.42), 1.8, 2)
+		else:
+			_show_tip("没有 Boss 蛋 · 去广场西墙的骷髅摊买（%d 金币）" % BOSS_EGG_COST,
+				Color(1.0, 0.72, 0.42), 1.8, 2)
+		return false
+	if boss_alive():
+		_show_tip("场上已经有一只鲨鱼鸡了 · 先解决它", Color(1.0, 0.72, 0.42), 1.6, 2)
+		return false
+	if _incubating_egg() != null:
+		_show_tip("已经有一颗蛋在孵了 · 等它破壳再放第二颗", Color(1.0, 0.72, 0.42), 1.8, 2)
+		return false
+	# 落点：脚前 1.6 米；撞墙就往回收，别把蛋放进石缝里
+	var fwd: Vector3 = _look_dir()
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	var at: Vector3 = player.global_position + fwd * 1.6
+	if world.point_solid(at):
+		at = player.global_position + fwd * 0.9
+	if world.point_solid(at):
+		var cell: Vector2i = world.world_to_cell(player.global_position)
+		at = world.cell_center(cell.x, cell.y)
+
+	if _bag_id(slot) == ITEM_BOSS_EGG and _bag_n(slot) > 0:
+		_bag_take(slot, 1)
+	if _bag_id(slot) == "":
+		_auto_equip()               # 最后一颗蛋放完 → 自动换回枪，不留空手
+	var egg = BossIncubatorScript.new()
+	add_child(egg)
+	egg.setup(world, _font)
+	egg.global_position = Vector3(at.x, 0.0, at.z)
+	egg.hatched.connect(_on_egg_hatched)
+	incubators.append(egg)
+	audio.play("ice", 0.6, 0.72)
+	audio.play("boy_wow", 0.4, 0.7)
+	_show_tip("Boss 蛋放地上了 · 3 分钟破壳 · 用枪打它加速", Color(1.0, 0.68, 0.36), 2.6, 2)
+	return true
+
+
+func _update_incubators(delta: float) -> void:
+	if incubators.is_empty():
 		return
 	var keep: Array = []
-	for e in thrown_eggs:
+	for e in incubators:
 		if not is_instance_valid(e):
 			continue
-		if e.hatched_done:
+		if e.done:
 			continue
 		e.tick(delta)
-		if is_instance_valid(e) and not e.hatched_done:
+		if is_instance_valid(e) and not e.done:
 			keep.append(e)
-	thrown_eggs = keep
+	incubators = keep
 
 
-## 蛋破壳：pet=true 孵宠物，false 孵敌对 Boss
-func _on_egg_hatched(pos: Vector3, pet: bool) -> void:
-	if pet:
-		_spawn_pet(pos)
+## 蛋破壳：孵出敌对 Boss
+func _on_egg_hatched(pos: Vector3) -> void:
+	_spawn_shark(pos)
+
+
+# ---------------------------------------------------------------- 鸡笼
+## 手持按 F 丢出去；走近地上的笼子按 F 收回。笼子扣住的鸡无限期定住，
+## 但依然能被枪打死（清场不能因此卡死），鸡死后笼子留在原地可以回收。
+func _try_cage_action() -> bool:
+	if _try_throw_cage():
+		return true
+	return _try_retrieve_cage()
+
+
+func _try_throw_cage() -> bool:
+	if mode != "playing" or player == null:
+		return false
+	if _bag_id(slot) != ITEM_CAGE or _bag_n(slot) <= 0:
+		return false
+	_bag_take(slot, 1)
+	if _bag_id(slot) == "":
+		_auto_equip()               # 笼子丢出去 → 自动换回枪，不留空手
+	var cage = ChickenCageScript.new()
+	add_child(cage)
+	cage.setup(world, self, _font)
+	var origin: Vector3 = player.camera.global_position
+	var fwd: Vector3 = _look_dir()
+	var start: Vector3 = origin + fwd * 0.7 + Vector3(0, -0.3, 0)
+	start.y = maxf(start.y, 0.9)
+	cage.global_position = start
+	cage.launch(fwd * ChickenCageScript.THROW_SPEED + Vector3(0, ChickenCageScript.THROW_UP, 0))
+	cages.append(cage)
+	audio.play("metal_drop", 0.5, 1.6)
+	audio.play("boy_wow", 0.35, 0.78)
+	_show_tip("鸡笼出手 · 落地会扣住最近的鸡", Color(1.0, 0.84, 0.45), 2.0, 2)
+	return true
+
+
+## 地上已经落稳的笼子里，离玩家最近的那个
+func _nearest_cage(max_range: float):
+	if player == null:
+		return null
+	var best = null
+	var best_d: float = max_range * max_range
+	for cg in cages:
+		if not is_instance_valid(cg) or not cg.is_deployed():
+			continue
+		var dx: float = cg.global_position.x - player.global_position.x
+		var dz: float = cg.global_position.z - player.global_position.z
+		var d2: float = dx * dx + dz * dz
+		if d2 < best_d:
+			best_d = d2
+			best = cg
+	return best
+
+
+func _try_retrieve_cage() -> bool:
+	if mode != "playing" or player == null:
+		return false
+	var cg = _nearest_cage(CAGE_RETRIEVE_RANGE)
+	if cg == null:
+		return false
+	if _bag_room(ITEM_CAGE) <= 0:
+		_show_tip("物品栏塞满了 · 腾一格再收鸡笼", Color(1.0, 0.62, 0.42), 1.6, 2)
+		audio.play("no", 0.5)
+		return true                  # F 停在笼子上，不再传给开门 / 拾取
+	var freed = cg.release()
+	cages.erase(cg)
+	cg.queue_free()
+	_bag_add(ITEM_CAGE, 1)
+	audio.play("metal_drop", 0.45, 2.0)
+	audio.play("knock", 0.5, 1.3)
+	if freed != null:
+		_show_tip("鸡笼收回 · 那只鸡又跑出来了", Color(1.0, 0.84, 0.45), 1.8, 2)
 	else:
-		_spawn_shark(pos)
+		_show_tip("鸡笼收回", Color(1.0, 0.84, 0.45), 1.2, 2)
+	return true
+
+
+func _update_cages(delta: float) -> void:
+	if cages.is_empty():
+		return
+	var keep: Array = []
+	for cg in cages:
+		if not is_instance_valid(cg):
+			continue
+		cg.tick(delta)
+		if is_instance_valid(cg):
+			keep.append(cg)
+	cages = keep
+
+
+## 靠近地上的笼子时，底部提示条教玩家按 F 收回
+func _update_cage_hint() -> void:
+	if mode != "playing" or player == null:
+		return
+	var cg = _nearest_cage(CAGE_RETRIEVE_RANGE)
+	if cg == null:
+		return
+	if cg.has_tenant():
+		_show_tip("［F］收回鸡笼（里面扣着一只鸡）", Color(1.0, 0.84, 0.45), 0.14, 1)
+	else:
+		_show_tip("［F］收回鸡笼", Color(1.0, 0.84, 0.45), 0.14, 1)
 
 
 ## 宠物鲨鱼鸡：体型 3/4，跟着玩家、自己扑鸡，1 秒 3 口
@@ -1519,10 +1923,21 @@ func _on_boss_died(b) -> void:
 	audio.play_any([["scream_m", 0.72], ["scream_f", 0.78]], 0.9)
 	audio.play("blood_boom", 0.85, 0.7)
 	audio.play("bone_break", 0.9, 0.62)
-	_announce("BOSS 倒下", "掉落 %d 金币 · %d 颗宠物鲨鱼蛋" % [BOSS_COIN_DROP, BOSS_EGG_DROP])
+	# 每种 Boss 只有首杀掉宝宝蛋：之后再打死同一只种类只给金币（升级材料不能无限刷）
+	var bkind: String = "shark"
+	if "boss_kind" in b:
+		bkind = String(b.boss_kind)
+	var first: bool = not bool(boss_first_kill.get(bkind, false))
+	boss_first_kill[bkind] = true
+	var egg_drop: int = BOSS_BABY_EGG_DROP if first else 0
+	if first:
+		_announce("BOSS 倒下 · 首杀", "掉落 %d 金币 · %d 颗鲨鱼鸡宝宝蛋" % [BOSS_COIN_DROP, egg_drop])
+		_show_tip("首杀奖励 · 宝宝蛋 ×%d（只有首杀才掉）" % egg_drop, Color(0.45, 1.0, 0.88), 2.6, 2)
+	else:
+		_announce("BOSS 倒下", "掉落 %d 金币" % BOSS_COIN_DROP)
 	_drop_pickup(PickupScript.COINS, BOSS_COIN_DROP, pos + Vector3(0.85, 0.0, 0.45))
-	for i in BOSS_EGG_DROP:
-		var a: float = TAU * float(i) / float(maxi(BOSS_EGG_DROP, 1)) + PI
+	for i in egg_drop:
+		var a: float = TAU * float(i) / float(maxi(egg_drop, 1)) + PI
 		_drop_pickup(PickupScript.PET_EGG, 1, pos + Vector3(cos(a) * 0.9, 0.0, sin(a) * 0.9))
 	# 尸体躺 2 秒再清掉（死亡动画自己做，main 只负责收尸）
 	var tw := create_tween()
@@ -1533,7 +1948,8 @@ func _on_boss_died(b) -> void:
 
 
 # ---------------------------------------------------------------- 掉落物
-func _drop_pickup(kind: String, amount: int, pos: Vector3) -> void:
+## delayed = 玩家自己丢出来的：先别立刻自动捡回，给 1.5 秒走开的时间
+func _drop_pickup(kind: String, amount: int, pos: Vector3, delayed: bool = false) -> void:
 	var p = PickupScript.new()
 	add_child(p)
 	p.setup(kind, amount)
@@ -1541,6 +1957,8 @@ func _drop_pickup(kind: String, amount: int, pos: Vector3) -> void:
 	if world.point_solid(at):
 		at = world.cell_center(world.world_to_cell(at).x, world.world_to_cell(at).y)
 	p.global_position = at
+	if delayed:
+		p.pick_delay = 1.5
 	pickups.append(p)
 
 
@@ -1552,7 +1970,7 @@ func _update_pickups(delta: float) -> void:
 		if not is_instance_valid(p) or p.picked:
 			continue
 		p.tick(delta)
-		if player != null and player.alive:
+		if player != null and player.alive and p.pick_delay <= 0.0:
 			if player.global_position.distance_to(p.global_position) <= PICKUP_RANGE:
 				# 只有真的收下了才从列表里摘掉；栏位满 / 只收下一部分时它留在原地
 				if _collect_pickup(p):
@@ -1569,6 +1987,10 @@ func _collect_pickup(p) -> bool:
 		_show_tip("捡到 %d 金币 · 现在 %d" % [p.amount, coins], Color(1.0, 0.86, 0.40), 1.4, 2)
 		p.collect()
 		return true
+	# 枪 / 鸡笼都是一格一件，栏里已经有一件就不让捡（自己丢掉的那件除外，那说明栏里已经没了）
+	if (_is_gun(p.kind) or p.kind == ITEM_CAGE) and _bag_count(p.kind) > 0:
+		_show_tip("手上已经有%s了 · 一格一件" % _item_name(p.kind), Color(1.0, 0.72, 0.42), 1.2, 2)
+		return false
 	var room: int = _bag_room(p.kind)
 	if room <= 0:
 		_show_tip("物品栏满了 · 腾出一格再来捡", Color(1.0, 0.72, 0.42), 1.2, 2)
@@ -1576,12 +1998,16 @@ func _collect_pickup(p) -> bool:
 	var take: int = mini(room, p.amount)
 	_bag_add(p.kind, take)
 	audio.play("wow", 0.5, 1.1)
-	var label := "宠物鲨鱼蛋" if p.kind == PickupScript.PET_EGG else "Boss 蛋"
+	var label: String = _item_name(p.kind)
 	if take >= p.amount:
 		if p.kind == PickupScript.PET_EGG:
-			_show_tip("捡到%s ×%d · 选中它按 Q 孵出来" % [label, take], Color(0.45, 1.0, 0.88), 2.0, 2)
+			_show_tip("捡到%s ×%d · 去西侧基因站 / 装备站换宠物、药剂、武器" % [label, take],
+				Color(0.45, 1.0, 0.88), 2.4, 2)
+		elif p.kind == PickupScript.BOSS_EGG:
+			_show_tip("捡到%s ×%d · 选中它按 E 放地上孵化" % [label, take],
+				Color(1.0, 0.72, 0.42), 2.2, 2)
 		else:
-			_show_tip("捡到%s ×%d · 选中它按 Q 扔出去" % [label, take], Color(1.0, 0.72, 0.42), 1.8, 2)
+			_show_tip("捡到%s ×%d" % [label, take], Color(0.85, 0.95, 1.0), 1.6, 2)
 		p.collect()
 		return true
 	# 只装下了一部分：剩下的继续躺在地上
@@ -1603,11 +2029,7 @@ func _update_pickup_hint() -> void:
 			best = p
 	if best == null or best_d <= PICKUP_RANGE:
 		return
-	var what := "金币"
-	if best.kind == PickupScript.PET_EGG:
-		what = "宠物鲨鱼蛋"
-	elif best.kind == PickupScript.BOSS_EGG:
-		what = "Boss 蛋"
+	var what: String = "金币" if best.kind == PickupScript.COINS else _item_name(best.kind)
 	_show_tip("地上有%s · 走过去捡" % what, Color(1.0, 0.82, 0.42), 0.14, 1)
 
 
@@ -1649,27 +2071,30 @@ func _try_oven() -> bool:
 		var got: int = world.table_take(want)
 		_bag_add(ITEM_FRIED, got)
 		audio.play("metal_drop", 0.5, 1.7)
-		_show_tip("从桌上取回 %d 个煎蛋 · 选中按 Q 吃" % got, Color(1.0, 0.92, 0.52), 1.8, 2)
+		_show_tip("从桌上取回 %d 个煎蛋 · 选中按 E 吃" % got, Color(1.0, 0.92, 0.52), 1.8, 2)
 		return true
 
-	# ---- 2. 找一颗生蛋：物品栏优先，其次地上 ----
-	var bag_at: int = _bag_find(ITEM_EGG)
-	var ground = null if bag_at >= 0 else _nearest_egg(7.0)
-	if bag_at < 0 and ground == null:
-		_show_tip("手边没有蛋 · 去鸡窝按 F 收几颗，或者等鸡下蛋", Color(1.0, 0.72, 0.42), 1.6, 2)
+	# ---- 2. 找一颗生蛋：手上那格优先，其次地上的（地上是明摆着的，不算「用串」）
+	var hand_egg: bool = _bag_id(slot) == ITEM_EGG and _bag_n(slot) > 0
+	var ground = null if hand_egg else _nearest_egg(7.0)
+	if not hand_egg and ground == null:
+		if _bag_find(ITEM_EGG) >= 0:
+			_show_tip("手上要拿着生鸡蛋才能煎 · 按 1–5 选中它", Color(1.0, 0.78, 0.45), 1.8, 2)
+		else:
+			_show_tip("手边没有蛋 · 去鸡窝按 F 收几颗，或者等鸡下蛋", Color(1.0, 0.72, 0.42), 1.6, 2)
 		return true
 
 	# ---- 3. 出锅前先确认放得下 ----
 	var room: int = _bag_room(ITEM_FRIED)
-	if bag_at >= 0 and _bag_n(bag_at) <= 1:
+	if hand_egg and _bag_n(slot) <= 1:
 		room += _bag_max(ITEM_FRIED)      # 这颗生蛋拿走之后那一格就空出来了
 	if room <= 0 and world.table_room() <= 0:
 		_show_tip("物品栏满了、桌上也码了 %d 个 · 先吃几个再煎" % world.table_cap(),
 			Color(1.0, 0.62, 0.42), 2.0, 2)
 		return true
 
-	if bag_at >= 0:
-		_bag_take(bag_at, 1)
+	if hand_egg:
+		_bag_take(slot, 1)
 		if _bag_id(slot) == "":
 			_auto_equip()
 	else:
@@ -1689,7 +2114,7 @@ func _try_oven() -> bool:
 		_show_tip("物品栏满了 · 煎蛋放到锅旁的桌上（%d / %d）" % [
 			world.table_count(), world.table_cap()], Color(1.0, 0.86, 0.44), 2.0, 2)
 	else:
-		_show_tip("煎蛋出锅 · 已进物品栏 · 选中按 Q 吃（+%d HP）" % FRIED_HEAL,
+		_show_tip("煎蛋出锅 · 已进物品栏 · 选中按 E 吃（+%d HP）" % FRIED_HEAL,
 			Color(1.0, 0.86, 0.4), 2.0, 2)
 	return true
 
@@ -1703,15 +2128,15 @@ func _update_oven(_delta: float) -> void:
 		fl.light_energy = 2.6 + sin(Time.get_ticks_msec() * 0.02) * 0.9
 
 
-## 吃掉物品栏里的一颗煎蛋（Q）。只回血，不加分也不加金币。
+## 吃掉手上那一格里的煎蛋（E）。只回血，不加分也不加金币。
+## 只认手持那格：别的格里的煎蛋不会被「顺手」吃掉。
 func _eat_bag_fried() -> bool:
-	var at: int = _bag_find(ITEM_FRIED)
-	if at < 0:
+	if _bag_id(slot) != ITEM_FRIED or _bag_n(slot) <= 0:
 		return false
 	if player.hp >= player.max_hp:
 		_show_tip("血是满的 · 煎蛋先留着（+%d HP）" % FRIED_HEAL, Color(1.0, 0.86, 0.45), 1.2, 2)
 		return false
-	_bag_take(at, 1)
+	_bag_take(slot, 1)
 	if _bag_id(slot) == "":
 		_auto_equip()
 	player.hp = mini(player.max_hp, player.hp + FRIED_HEAL)
@@ -1798,17 +2223,19 @@ func _physics_process(delta: float) -> void:
 		crosshair.set_spread(player.spread)     # 准星跟着散布开合
 	_update_nests(delta)
 	_update_eggs(delta)
+	_update_cages(delta)
 	_update_chickens(delta)
 	_update_xray()
 	_update_corpses(delta)
 	_update_feast(delta)
 	_update_oven(delta)
-	_update_thrown(delta)
+	_update_incubators(delta)
 	_update_sharks(delta)
 	_update_pets(delta)
 	_update_pickups(delta)
 	_update_weapon(delta)
 	_update_shop(delta)
+	_update_stations(delta)
 	_hotbar_sync()
 	_update_hud()
 
@@ -2007,7 +2434,9 @@ func _hatch(egg) -> void:
 	add_child(c)
 	c.setup(world, player, is_elite, is_mini)
 	c.position = Vector3(pos.x, 0.0, pos.z)
-	c.speed = minf(5.0, 2.2 + (day - 1) * 0.22) + randf_range(-0.2, 0.25)
+	c.speed = (minf(5.0, 2.2 + (day - 1) * 0.22) + randf_range(-0.2, 0.25)) * CHICKEN_SPEED_BOOST
+	# 开智鸡：只从「普通鸡」里出（精英 / 迷你鸡不算），模样完全一样，只是会冲刺 + S 形走位
+	c.smart = not is_elite and not is_mini and randf() < SMART_CHICKEN_CHANCE
 	c.hp = CHICKEN_HP
 	c.max_hp = CHICKEN_HP
 	c.died.connect(_on_chicken_died)
@@ -2047,7 +2476,7 @@ func _separate_chickens() -> void:
 	var buckets := {}
 	for i in n:
 		var a = chickens[i]
-		if not a.alive:
+		if not a.alive or a.caged:
 			continue
 		var key := Vector2i(
 			int(floor(a.position.x / CELL_SZ)),
@@ -2071,6 +2500,8 @@ func _separate_chickens() -> void:
 				var start: int = i + 1 if same else 0
 				for j in range(start, other.size()):
 					var b = other[j]
+					if b.caged:
+						continue
 					var dx: float = b.position.x - a.position.x
 					var dz: float = b.position.z - a.position.z
 					var d2 := dx * dx + dz * dz
@@ -2196,7 +2627,7 @@ func _update_feast(delta: float) -> void:
 				c.hide_eat_bar()
 		return
 	for c in chickens:
-		if not c.alive or not c.elite:
+		if not c.alive or not c.elite or c.caged:
 			continue
 		if c.tier >= MAX_FEAST:
 			if c.eat_target != null:
@@ -2310,20 +2741,37 @@ func _try_fire() -> void:
 		return
 	ammo -= 1
 	fire_cd = float(w["interval"])
-	audio.play("shot", 0.22, randf_range(1.22, 1.38))
 	player.fire(float(w.get("kick", 0.016)))  # 相机上跳 + 后推
 	if weapon_view != null:
 		weapon_view.recoil(0.9 * player.recoil_scale)   # 枪身也跟着设置页的后坐力强度走
 		weapon_view.flash()                   # 枪口火光
-	var endp: Vector3 = _raycast_shot(int(w["dmg"]), float(w["range"]))
-	if weapon_view != null:
-		_spawn_tracer(weapon_view.muzzle_world(), endp)
+	if String(w.get("projectile", "")) == "shark":
+		audio.play("shot", 0.42, 0.76)
+		audio.play("engine", 0.32, 0.92)
+		_fire_shark_grenade(int(round(120.0 * _dmg_mult())))
+	else:
+		audio.play("shot", 0.22, randf_range(1.22, 1.38))
+		var endp: Vector3 = _raycast_shot(int(round(float(w["dmg"]) * _dmg_mult())),
+			float(w["range"]))
+		if weapon_view != null:
+			_spawn_tracer(weapon_view.muzzle_world(), endp)
 	if ammo <= 0:
 		_start_reload()
 
 
+## 鲨鱼榴弹：把一颗会弹跳的小鲨鱼丢出去。伤害在弹体咬中时结算。
+func _fire_shark_grenade(dmg: int) -> void:
+	var dir: Vector3 = player.aim_dir()
+	var g = SharkGrenadeScript.new()
+	add_child(g)
+	g.setup(world, self)
+	g.global_position = player.camera.global_position + dir * 0.7 + Vector3(0, -0.12, 0)
+	g.launch(dir * 15.5 + Vector3(0, 2.6, 0), dmg)
+
+
 ## 小刀：锥形范围里挑最近的目标
 func _melee_swing(w: Dictionary) -> void:
+	var dmg: int = int(round(float(w["dmg"]) * _dmg_mult()))
 	var from: Vector3 = player.camera.global_position
 	var dir: Vector3 = -player.camera.global_transform.basis.z
 	var reach: float = float(w["range"])
@@ -2357,9 +2805,9 @@ func _melee_swing(w: Dictionary) -> void:
 			best = sh
 	if best != null:
 		if best in sharks:
-			_shark_hit(best, int(w["dmg"]), false)
+			_shark_hit(best, dmg, false)
 		else:
-			_chicken_hit(best, int(w["dmg"]), dir, true)
+			_chicken_hit(best, dmg, dir, true)
 		return
 	# 打不到鸡就看看有没有蛋
 	for e in eggs:
@@ -2446,6 +2894,13 @@ func _raycast_shot(dmg: int = BULLET_DMG, shot_range: float = 70.0) -> Vector3:
 			head2 = false
 		if t3 < 1.0e8:
 			cands.append([t3, 2, sh, head2])       # 2 = Boss
+	for eg in incubators:
+		if not is_instance_valid(eg) or eg.done:
+			continue
+		var ec: Vector3 = eg.global_position + Vector3(0, BossIncubatorScript.CENTER_DY, 0)
+		var te: float = _ray_sphere(from, dir, ec, BossIncubatorScript.HIT_RADIUS)
+		if te > 0.0 and te <= shot_range:
+			cands.append([te, 3, eg])              # 3 = 地上正在孵的 Boss 蛋
 	if cands.is_empty():
 		return endp
 	cands.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
@@ -2459,6 +2914,8 @@ func _raycast_shot(dmg: int = BULLET_DMG, shot_range: float = 70.0) -> Vector3:
 			center = obj.position + Vector3(0, 0.22 * esc2, 0)
 		elif kind == 2:
 			center = obj.global_position + Vector3(0, 1.55 * obj.scale.x, 0)
+		elif kind == 3:
+			center = obj.global_position + Vector3(0, BossIncubatorScript.CENTER_DY, 0)
 		else:
 			center = obj.position + Vector3(0, 0.62 * obj.scale.x, 0)
 		if not world.visible_from(from, center):
@@ -2467,6 +2924,8 @@ func _raycast_shot(dmg: int = BULLET_DMG, shot_range: float = 70.0) -> Vector3:
 			_egg_hit(obj)
 		elif kind == 2:
 			_shark_hit(obj, dmg, bool(cand[3]) if cand.size() > 3 else false)
+		elif kind == 3:
+			_shoot_incubator(obj, dmg)
 		else:
 			var is_head: bool = bool(cand[3]) if cand.size() > 3 else false
 			_chicken_hit(obj, dmg, dir, false, is_head)   # 方向当击退方向，is_head 决定 ×1.5
@@ -2591,6 +3050,20 @@ func _shark_hit(sh, dmg: int, head: bool) -> void:
 		audio.play("ice", 0.3, randf_range(2.15, 2.35))
 
 
+## 打地上的 Boss 蛋：按伤害折算孵化时间（步枪 42 伤 = 5 秒，手枪 25 伤 ≈ 2.98 秒）
+func _shoot_incubator(egg, dmg: int) -> void:
+	if egg == null or not is_instance_valid(egg) or egg.done:
+		return
+	var cut: float = egg.damage(float(dmg))
+	if cut <= 0.0:
+		return
+	audio.play("hit", 0.30, 1.52)
+	if egg.done:
+		return                       # 这一枪直接打碎了壳：破壳有自己的音效
+	_show_tip("蛋壳吃了 %d 伤 · 孵化 -%.1f 秒 · 还剩 %s" % [dmg, cut, egg.seconds_text()],
+		Color(1.0, 0.78, 0.42), 0.9, 1)
+
+
 func _hit_marker(kill: bool, head := false) -> void:
 	if hit_fx != null:
 		hit_fx.marker(kill, head)
@@ -2642,22 +3115,28 @@ func _try_take_egg() -> bool:
 
 
 func _try_eat() -> void:
-	# 栏里有煎蛋就先吃煎蛋：回血多得多（血满时它会提示留着，不会浪费）
-	if _bag_find(ITEM_FRIED) >= 0:
+	# 手上是煎蛋 → 吃煎蛋（回血多得多，血满时它会提示留着，不会浪费）
+	var held: String = _bag_id(slot)
+	if held == ITEM_FRIED and _bag_n(slot) > 0:
 		_eat_bag_fried()
 		return
+	# 手上是生蛋 → 直接磕了（回血少，不加分不加钱）
+	if held == ITEM_EGG and _bag_n(slot) > 0:
+		_bag_take(slot, 1)
+		if _bag_id(slot) == "":
+			_auto_equip()
+		audio.play_any(["wow", "boy_wow", ["ice", 1.30]], 0.6)
+		player.hp = mini(player.max_hp, player.hp + EAT_HEAL)
+		_show_tip("吃了一颗生鸡蛋 · +%d HP" % EAT_HEAL, Color(1.0, 0.92, 0.45), 1.2, 2)
+		return
+	# 手上不是能吃的东西：脚边有地上的蛋就吃地上的（那是世界里的东西，不占物品栏）
 	var e = _nearest_egg(EAT_RANGE)
 	if e == null:
-		# 身边没有生蛋：手上要是收着蛋，也可以直接吃一颗（回血少，不加分不加钱）
-		var at: int = _bag_find(ITEM_EGG)
-		if at >= 0:
-			_bag_take(at, 1)
-			if _bag_id(slot) == "":
-				_auto_equip()
-			audio.play_any(["wow", "boy_wow", ["ice", 1.30]], 0.6)
-			player.hp = mini(player.max_hp, player.hp + EAT_HEAL)
-			_show_tip("吃了一颗生鸡蛋 · +%d HP" % EAT_HEAL, Color(1.0, 0.92, 0.45), 1.2, 2)
-			return
+		if held == "":
+			_show_tip("空着手 · 按 F 收蛋 / 拾枪", Color(1.0, 0.86, 0.45), 1.2, 2)
+		else:
+			_show_tip("手上是 %s · 要吃蛋先把蛋切到手上（1–5）" % _item_name(held),
+				Color(1.0, 0.86, 0.45), 1.6, 2)
 		return
 	eggs.erase(e)
 	e.queue_free()
@@ -2676,15 +3155,18 @@ func _update_hud() -> void:
 	var held: String = _bag_id(slot)
 	var held_egg: int = _bag_count(held) if (held == ITEM_BOSS_EGG or held == ITEM_PET_EGG \
 		or held == ITEM_EGG or held == ITEM_FRIED) else 0
-	_lb_bag.visible = held_egg > 0
-	if held_egg > 0:
+	_lb_bag.visible = held_egg > 0 or held == ITEM_CAGE
+	if held == ITEM_CAGE:
+		_lb_bag.text = "［F］鸡笼 · 丢出去扣住鸡 · ［Q］丢掉"
+	elif held_egg > 0:
 		if held == ITEM_EGG:
-			_lb_bag.text = "生鸡蛋 ×%d · 拿去烤炉煎" % held_egg
+			_lb_bag.text = "生鸡蛋 ×%d · 拿在手上到烤炉煎 · ［Q］丢" % held_egg
 		elif held == ITEM_FRIED:
-			_lb_bag.text = "［Q］煎蛋 ×%d · 吃一颗 +%d HP" % [held_egg, FRIED_HEAL]
+			_lb_bag.text = "煎蛋 ×%d · ［E］吃 +%d HP · ［Q］丢" % [held_egg, FRIED_HEAL]
+		elif held == ITEM_PET_EGG:
+			_lb_bag.text = "鲨鱼鸡宝宝蛋 ×%d · ［Q］丢 · 拿去功能站兑换" % held_egg
 		else:
-			_lb_bag.text = "［Q］%s ×%d" % [
-				"宠物鲨鱼蛋" if held == ITEM_PET_EGG else "Boss 蛋", held_egg]
+			_lb_bag.text = "［E］Boss 蛋 ×%d · 放地上孵化 · ［Q］丢" % held_egg
 	# 分数位数变多时 SCORE 会变宽，这一排跟着右移，免得压到数字上
 	if not _pop_active.is_empty():
 		var sw: float = maxf(_lb_score.size.x, _lb_score.get_minimum_size().x)
@@ -2720,6 +3202,7 @@ func _update_hud() -> void:
 		_boss_bar.size.x = 596.0 * br
 		_boss_bar.color = Color(0.86, 0.22, 0.20).lerp(Color(1.0, 0.46, 0.14), 1.0 - br)
 		_lb_boss.text = "鲨鱼鸡 BOSS    %d / %d" % [b.hp, b.max_hp]
+	_update_cage_hint()
 	_update_door_hint()
 	_update_hatch_hint()
 	_update_pickup_hint()

@@ -17,6 +17,11 @@ const DEFS := {
 		"name": "步枪", "dmg": 42, "mag": 30, "reload": 1.80,
 		"interval": 0.075, "melee": false, "range": 90.0, "kick": 0.010,
 	},
+	"shark_gun": {
+		"name": "鲨鱼榴弹", "dmg": 0, "mag": 4, "reload": 2.10,
+		"interval": 0.85, "melee": false, "range": 60.0, "kick": 0.030,
+		"projectile": "shark",
+	},
 }
 
 ## 每把武器的整体缩放与偏移：模型拼好后再统一收一档，避免枪大得像块钢板
@@ -24,6 +29,8 @@ const XFORM := {
 	"pistol": {"scale": 0.80, "pos": Vector3(0.045, -0.035, -0.01)},
 	"knife": {"scale": 0.78, "pos": Vector3(0.050, -0.030, -0.01)},
 	"rifle": {"scale": 0.86, "pos": Vector3(0.040, -0.025, 0.03)},
+	"shark_gun": {"scale": 0.82, "pos": Vector3(0.040, -0.030, 0.02)},
+	"cage": {"scale": 0.62, "pos": Vector3(0.020, -0.020, 0.00)},
 }
 
 ## 枪口在 holder 局部空间里的位置。Z 放在枪口前端再往前一点：
@@ -32,6 +39,7 @@ const MUZZLE := {
 	"pistol": Vector3(0.21, -0.158, -0.590),
 	"knife": Vector3(0.255, -0.098, -0.735),
 	"rifle": Vector3(0.19, -0.145, -1.175),
+	"shark_gun": Vector3(0.22, -0.135, -1.060),
 }
 
 ## 新模型：带贴图的 GLB 武器本体，手臂仍由代码拼，枪口/弹匣锚点保持原样
@@ -90,6 +98,9 @@ static var _m_metal: StandardMaterial3D
 static var _m_dark: StandardMaterial3D
 static var _m_grip: StandardMaterial3D
 static var _m_edge: StandardMaterial3D   # 亮一档的金属：刀刃/准星/卡榫的小高光
+static var _m_shark: StandardMaterial3D  # 鲨鱼榴弹的蓝灰炮身
+static var _m_wicker: StandardMaterial3D # 鸡笼的藤条
+static var _m_wicker_d: StandardMaterial3D
 
 
 static func ensure_mats() -> void:
@@ -100,6 +111,9 @@ static func ensure_mats() -> void:
 	_m_dark = _plain(Color(0.15, 0.16, 0.19))
 	_m_grip = _plain(Color(0.42, 0.28, 0.17))
 	_m_edge = _plain(Color(0.58, 0.62, 0.68))
+	_m_shark = _plain(Color(0.32, 0.53, 0.63))
+	_m_wicker = _plain(Color(0.66, 0.46, 0.24))
+	_m_wicker_d = _plain(Color(0.46, 0.31, 0.16))
 
 
 static func _plain(c: Color) -> StandardMaterial3D:
@@ -262,6 +276,10 @@ func show_weapon(key: String) -> void:
 			_build_knife()
 		"rifle":
 			_build_rifle()
+		"shark_gun":
+			_build_shark_gun()
+		"cage":
+			_build_cage()
 	var xf: Dictionary = XFORM.get(key, {"scale": 1.0, "pos": Vector3.ZERO})
 	_base_scale = Vector3.ONE * float(xf["scale"])
 	_base_pos = xf["pos"]
@@ -549,3 +567,62 @@ func _build_rifle() -> void:
 	# 左手前握
 	_box(Vector3(0.080, 0.080, 0.26), p + Vector3(-0.095, -0.115, -0.22), _m_skin,
 		Vector3(-0.35, 0.45, 0.10))
+
+
+## 鲨鱼榴弹：短粗炮管 + 弹鼓 + 鲨鱼牙。没有 GLB，纯方块拼，和另外三把的材质体系一致。
+func _build_shark_gun() -> void:
+	var p := Vector3(0.22, -0.16, -0.50)
+	_box(Vector3(0.170, 0.200, 0.48), p, _m_metal)                              # 机匣
+	_box(Vector3(0.185, 0.185, 0.50), p + Vector3(0, 0.018, -0.45), _m_shark)   # 粗炮管
+	_box(Vector3(0.230, 0.230, 0.07), p + Vector3(0, 0.018, -0.72), _m_metal)   # 炮口箍
+	_box(Vector3(0.145, 0.105, 0.03), p + Vector3(0, 0.018, -0.755), _m_dark)   # 鲨鱼嘴（黑）
+	_box(Vector3(0.036, 0.070, 0.05), p + Vector3(-0.055, -0.010, -0.760), _m_edge)  # 牙
+	_box(Vector3(0.036, 0.070, 0.05), p + Vector3(0.000, -0.010, -0.760), _m_edge)
+	_box(Vector3(0.036, 0.070, 0.05), p + Vector3(0.055, -0.010, -0.760), _m_edge)
+	_box(Vector3(0.045, 0.040, 0.03), p + Vector3(0, 0.080, -0.735), _m_shark)  # 上颌
+	_mag(Vector3(0.260, 0.260, 0.210), p + Vector3(0, -0.175, -0.010), _m_dark,
+		Vector3.ZERO)                                                          # 弹鼓（换弹时掉出去）
+	_box(Vector3(0.095, 0.220, 0.110), p + Vector3(0, -0.185, 0.135), _m_grip,
+		Vector3(-0.24, 0, 0))                                                  # 握把
+	_box(Vector3(0.140, 0.160, 0.300), p + Vector3(0, 0.005, 0.380), _m_grip)  # 枪托
+	_box(Vector3(0.050, 0.040, 0.340), p + Vector3(0, 0.135, -0.140), _m_metal) # 顶部导轨
+	_box(Vector3(0.030, 0.055, 0.030), p + Vector3(0, 0.175, 0.000), _m_dark)  # 照门
+	_right_arm(p + Vector3(0, -0.105, 0.180))
+	# 左手托住弹鼓前沿
+	_box(Vector3(0.080, 0.080, 0.24), p + Vector3(-0.130, -0.150, -0.230), _m_skin,
+		Vector3(-0.30, 0.52, 0.12))
+
+
+## 鸡笼：右手拎着的藤篮。口沿朝上，能看见里面的编织底 ——
+## 丢出去之后它会翻个跟头倒扣下去（世界里的 chicken_cage.gd 负责）。
+func _build_cage() -> void:
+	var p := Vector3(0.46, -0.44, -1.40)
+	# 篮底：实心的一块，下面再垫一圈深色，防止从缝里透光看穿
+	_box(Vector3(0.30, 0.055, 0.30), p + Vector3(0, -0.115, 0), _m_wicker)
+	_box(Vector3(0.25, 0.045, 0.25), p + Vector3(0, -0.155, 0), _m_wicker_d)
+	# 四根竖肋：微微向外张，篮口比篮底宽一圈
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_box(Vector3(0.034, 0.31, 0.034), p + Vector3(sx * 0.14, 0.05, sz * 0.14),
+				_m_wicker_d, Vector3(sz * 0.06, 0, -sx * 0.06))
+	# 三层横藤：口大底小，条与条之间留缝，近处看得出是编织的
+	for row in [[-0.045, 0.315], [0.055, 0.335], [0.155, 0.355]]:
+		var y: float = row[0]
+		var w: float = row[1]
+		var hw := w * 0.5
+		_box(Vector3(w, 0.042, 0.036), p + Vector3(0, y, hw), _m_wicker)
+		_box(Vector3(w, 0.042, 0.036), p + Vector3(0, y, -hw), _m_wicker)
+		_box(Vector3(0.036, 0.042, w), p + Vector3(hw, y, 0), _m_wicker)
+		_box(Vector3(0.036, 0.042, w), p + Vector3(-hw, y, 0), _m_wicker)
+	# 口沿加厚：拎着的那一圈
+	_box(Vector3(0.40, 0.05, 0.05), p + Vector3(0, 0.20, 0.175), _m_wicker_d)
+	_box(Vector3(0.40, 0.05, 0.05), p + Vector3(0, 0.20, -0.175), _m_wicker_d)
+	_box(Vector3(0.05, 0.05, 0.40), p + Vector3(0.175, 0.20, 0), _m_wicker_d)
+	_box(Vector3(0.05, 0.05, 0.40), p + Vector3(-0.175, 0.20, 0), _m_wicker_d)
+	# 右手从右下伸上来，扣住近侧口沿
+	_box(Vector3(0.10, 0.10, 0.15), p + Vector3(0.12, 0.17, 0.19), _m_skin,
+		Vector3(0.30, 0.20, 0.10))
+	# 小臂往下斜插出画面：篮子提得远，别用 _right_arm（那条手臂几乎正对镜头，
+	# 会摊成一大块白板）
+	_box(Vector3(0.080, 0.080, 0.55), p + Vector3(0.115, -0.105, 0.30), _m_skin,
+		Vector3(0.95, 0.08, 0.05))

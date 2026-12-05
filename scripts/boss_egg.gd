@@ -1,7 +1,7 @@
 extends Node3D
-## 玩家扔出去的蛋（敌对 Boss 蛋 / 宠物鲨鱼蛋共用一套抛物线）。
-## 抛物线飞出去，撞墙或落地就停住，1 秒后破壳。
-## 破壳这件事它自己不做 —— 只把位置报给 main.gd，由 main 决定孵出什么。
+## 蛋的模型与材质仓库（蛋壳网格 / 金 Boss 蛋材质 / 青绿宝宝蛋材质）。
+## 现在没有「扔蛋」流程了：Boss 蛋按 E 放在地上，孵化交给 boss_incubator.gd；
+## 这里只剩 ensure_assets() 与 _mesh / _mat / _mat_pet，给掉落物和站点展示复用。
 
 signal hatched(pos: Vector3)
 

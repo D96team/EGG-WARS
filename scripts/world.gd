@@ -67,6 +67,13 @@ const OVEN_OFFSET := Vector3(2.9, 0.0, -0.35)  # 烤炉相对摊位原点（局�
 const TABLE_OFFSET := Vector3(1.30, 0.0, 0.52) # 煎蛋小桌相对烤炉（局部坐标）：摆在锅的右手边
 const TABLE_CAP := 9                           # 桌上最多摞 9 个煎蛋（3×3 摆开）
 
+## 基因提取站 / 装备兑换站：挨着骷髅摊南侧的西墙，和商店一样柜台朝东对着喷泉。
+## 两站各占一格，玩家从广场中心走过来先看到商店，再往南是基因站、装备站。
+const GENE_CELL := Vector2i(21, 27)
+const GEAR_CELL := Vector2i(21, 28)
+const STATION_WALL_GAP := 0.95                 # 站点原点离格心的反向偏移，背板贴墙
+const STATION_STAND := 2.6                     # 站在站点原点以东多远的距离能操作
+
 const DIRS4 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 const DIRS8 := [
 	Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
@@ -86,6 +93,7 @@ const CORRIDORS := [
 
 const Art := preload("res://scripts/art.gd")
 const BossEgg := preload("res://scripts/boss_egg.gd")   # 货架上那颗蛋直接复用玩家扔的那种模型
+const ChickenCage := preload("res://scripts/chicken_cage.gd")   # 货架上的鸡笼复用世界里的篮子模型
 
 var grid := PackedByteArray()            # 1 = 墙
 var nests: Array[Vector3] = []           # 全部鸡窝的世界坐标（每房四个）
@@ -101,9 +109,16 @@ var oven_pos := Vector3.ZERO             # 烤炉前的站位点（世界坐标�
 var shop_items: Array = []               # 货架上的货：见 _shelf_add_item()
 var shop_skull: Node3D = null            # 骷髅老板（会转头看你）
 var _shop_skull_yaw := 0.0
+
+## 两个功能站：模型归 world，扣蛋 / 发货归 main（和商店一样的分工）
+var gene_station: Node3D = null
+var gear_station: Node3D = null
+var gene_pos := Vector3.ZERO             # 基因站前的站位点（世界坐标）
+var gear_pos := Vector3.ZERO             # 装备站前的站位点（世界坐标）
+var station_items: Array = []            # 交互点：见 _station_add_item()
 ## 货架价签上的数字。真正的定价在 main.gd（PAN_COST / BOSS_EGG_COST），
 ## 由 set_shop_prices() 在建图之前推进来 —— 一张价签和扣钱永远用同一个数。
-var shop_prices := {"pan": 50, "boss_egg": 150}
+var shop_prices := {"pan": 50, "boss_egg": 150, "cage": 120}
 var dist := PackedInt32Array()           # BFS 距离场（格子数），-1 = 不可达
 var flow_cell := Vector2i(-1, -1)
 var flow_target := Vector3.ZERO          # 上一帧流场的目标（鸡在暗巷里时要朝它走）
@@ -144,9 +159,9 @@ var ROOMS: Array = [
 ]
 
 
-## 货架价签要显示的数字，由 main 在建图之前推进来（PAN_COST / BOSS_EGG_COST）
-func set_shop_prices(pan: int, egg: int) -> void:
-	shop_prices = {"pan": pan, "boss_egg": egg}
+## 货架价签要显示的数字，由 main 在建图之前推进来（PAN_COST / BOSS_EGG_COST / CAGE_COST）
+func set_shop_prices(pan: int, egg: int, cage: int = 120) -> void:
+	shop_prices = {"pan": pan, "boss_egg": egg, "cage": cage}
 
 
 func build(seed_value: int = 0) -> void:
@@ -163,6 +178,7 @@ func build(seed_value: int = 0) -> void:
 	_build_room_rings()
 	_build_fountain()
 	_build_shop()                        # 喷泉旁的骷髅商店
+	_build_stations()                    # 商店南侧：基因提取站 + 装备兑换站
 	_build_braziers()
 	_build_nests()
 	_build_nest_huts()
@@ -1417,10 +1433,23 @@ func _build_shelf(shop_node: Node3D, wood: Material, wood_dark: Material) -> voi
 	_shelf_add(shop_node, "boss_egg", egg_price, Vector3(0.98, 1.60, 0.02), 0.48, egg,
 		"Boss 蛋\n%d 金币" % egg_price, true)
 
+	# ---- 3. 鸡笼：体积比锅和蛋大得多，摆在柜台右前方地面上，像一只待售的笼子 ----
+	# 位置要避开前排立柱：放在 z=1.50（立柱在 1.28），从玩家站位看过去柱子不会穿过篮子。
+	# 标签单独抬高（label_dy 1.42）：不能吊在笼口里，也不能和上头两块价签打架。
+	ChickenCage.ensure_assets()
+	var cage := Node3D.new()
+	var cage_mi := MeshInstance3D.new()
+	cage_mi.mesh = ChickenCage._mesh
+	cage_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	cage.add_child(cage_mi)
+	var cage_price: int = int(shop_prices.get("cage", 120))
+	_shelf_add(shop_node, "cage", cage_price, Vector3(2.15, 0.0, 1.50), 0.58, cage,
+		"鸡笼\n%d 金币" % cage_price, false, 1.42)
+
 
 ## 往货架上放一件货：光环 + 货 + 价签，并登记进 shop_items
 func _shelf_add(shop_node: Node3D, kind: String, price: int, at: Vector3, radius: float,
-		model: Node3D, label_text: String, spin: bool) -> void:
+		model: Node3D, label_text: String, spin: bool, label_dy: float = 0.95) -> void:
 	var holder := Node3D.new()
 	holder.position = at
 	shop_node.add_child(holder)
@@ -1458,7 +1487,7 @@ func _shelf_add(shop_node: Node3D, kind: String, price: int, at: Vector3, radius
 	lb.outline_modulate = Color(0.06, 0.04, 0.02, 0.95)
 	lb.modulate = Color(1.0, 0.87, 0.44)
 	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lb.position = Vector3(0, 0.95, 0.0)
+	lb.position = Vector3(0, label_dy, 0.0)
 	lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(lb)
 
@@ -1549,6 +1578,301 @@ func shop_nod() -> void:
 	var tw := shop_skull.create_tween()
 	tw.tween_property(shop_skull, "rotation:x", 0.22, 0.12)
 	tw.tween_property(shop_skull, "rotation:x", 0.0, 0.26).set_trans(Tween.TRANS_BACK)
+
+
+# ---------------------------------------------------------------- 基因提取站 / 装备兑换站
+## 两座简易功能站：world 只建模型 + 登记交互点，扣蛋和发货都在 main。
+## 交互点的判定方式和商店货架一致：准星射线打包围球，走近按 F。
+func _build_stations() -> void:
+	station_items.clear()
+	BossEgg.ensure_assets()             # 孵化舱里摆的就是玩家扔出去的那种蛋
+	gene_station = _station_root(GENE_CELL, "GeneStation")
+	# 局部 +Z 朝东 → 站位点 = 原点 + (STATION_STAND, 0, 0)。
+	# 这里手动算而不是 to_global()：采景脚本在 _initialize 里建图，节点有时还没进树。
+	gene_pos = gene_station.position + Vector3(STATION_STAND, 0, 0)
+	_build_gene_station(gene_station)
+	gear_station = _station_root(GEAR_CELL, "GearStation")
+	gear_pos = gear_station.position + Vector3(STATION_STAND, 0, 0)
+	_build_gear_station(gear_station)
+
+
+## 站点原点：背贴西墙，局部 +Z 朝东（和骷髅摊同一个朝向）
+func _station_root(cell: Vector2i, node_name: String) -> Node3D:
+	var node := Node3D.new()
+	node.name = node_name
+	node.position = cell_center(cell.x, cell.y) - Vector3(STATION_WALL_GAP, 0, 0)
+	node.rotation.y = PI * 0.5
+	add_child(node)
+	return node
+
+
+func _station_collision(node: Node3D, size: Vector3, center: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.name = "StationBody"
+	body.collision_layer = WALL_LAYER
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	cs.shape = shape
+	cs.position = center
+	body.add_child(cs)
+	node.add_child(body)
+
+
+func _station_cyl(parent: Node3D, pos: Vector3, radius: float, height: float,
+		mat: Material, segments: int = 16) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = height
+	cyl.radial_segments = segments
+	mi.mesh = cyl
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(mi)
+	return mi
+
+
+## 往站点上放一个可交互物件：模型 + 地面光环 + 悬浮标签，并登记进 station_items。
+## ring_dy 是光环相对挂点的垂直偏移：让光环落在台面上，而不是悬在半空。
+func _station_add_item(station: Node3D, kind: String, at: Vector3, radius: float,
+		label_text: String, model: Node3D, ring_color: Color, ring_dy: float,
+		label_dy: float) -> void:
+	var holder := Node3D.new()
+	holder.position = at
+	station.add_child(holder)
+	holder.add_child(model)
+
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	ring_mat.disable_receive_shadows = true
+	ring_mat.albedo_color = Color(ring_color.r, ring_color.g, ring_color.b, 0.24)
+	var tm := TorusMesh.new()
+	tm.inner_radius = radius * 0.76
+	tm.outer_radius = radius * 0.96
+	tm.rings = 18
+	tm.ring_segments = 8
+	var ring := MeshInstance3D.new()
+	ring.mesh = tm
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	ring.position = Vector3(0, ring_dy, 0)
+	holder.add_child(ring)
+
+	var lb := Label3D.new()
+	lb.text = label_text
+	lb.font = _shop_font()
+	lb.font_size = 38
+	lb.pixel_size = 0.0034
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.double_sided = true
+	lb.no_depth_test = true              # 别让罐体/背板把字挡掉一半
+	lb.render_priority = 2
+	lb.outline_size = 14
+	lb.outline_modulate = Color(0.04, 0.07, 0.05, 0.95)
+	lb.modulate = Color(0.80, 1.0, 0.86)
+	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lb.position = Vector3(0, label_dy, 0.0)
+	lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(lb)
+
+	station_items.append({
+		"kind": kind,
+		"node": holder,
+		"label": lb,
+		"ring": ring_mat,
+		"ring_color": ring_color,
+		"radius": radius,
+		"base_y": at.y,
+		"t": 0.0,
+	})
+
+
+## 基因提取站：中间的玻璃萃取罐 + 左侧孵化舱（宠物）+ 右侧药剂架。
+func _build_gene_station(node: Node3D) -> void:
+	var metal := Art.mat(Art.pixel_texture("gene_metal",
+		Color("#3a4550"), [Color("#46525e"), Color("#2f3942"), Color("#515e6a")], Color("#222a31")))
+	var metal_hi := Art.mat(null, Color("#6b7884"))
+	var dark := Art.mat(null, Color("#1b2026"))
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.36, 0.96, 0.72, 0.20)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass.roughness = 0.12
+	glass.metallic = 0.0
+	var goo := StandardMaterial3D.new()
+	goo.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	goo.albedo_color = Color(0.26, 1.0, 0.60, 0.90)
+	goo.emission_enabled = true
+	goo.emission = Color(0.16, 0.88, 0.48)
+	goo.emission_energy_multiplier = 1.4
+	var screen := StandardMaterial3D.new()
+	screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	screen.albedo_color = Color(0.42, 1.0, 0.78)
+	screen.emission_enabled = true
+	screen.emission = Color(0.20, 0.86, 0.62)
+	screen.emission_energy_multiplier = 0.9
+
+	# 底座与背架
+	var frame := Art.build_voxel_mesh([
+		{"c": Vector3(0, 0.32, 0), "s": Vector3(2.34, 0.64, 1.10), "m": metal},
+		{"c": Vector3(0, 0.66, 0), "s": Vector3(2.50, 0.10, 1.24), "m": metal_hi},
+		{"c": Vector3(-0.94, 1.42, -0.30), "s": Vector3(0.14, 1.56, 0.14), "m": metal},
+		{"c": Vector3(0.94, 1.42, -0.30), "s": Vector3(0.14, 1.56, 0.14), "m": metal},
+		{"c": Vector3(0, 2.16, -0.30), "s": Vector3(2.02, 0.14, 0.14), "m": metal},
+		{"c": Vector3(0, 2.36, -0.30), "s": Vector3(0.34, 0.30, 0.34), "m": metal_hi},
+		# 正面控制面板：黑框 + 发光屏
+		{"c": Vector3(0, 1.30, 0.53), "s": Vector3(0.82, 0.50, 0.10), "m": dark},
+		{"c": Vector3(0, 1.30, 0.59), "s": Vector3(0.62, 0.30, 0.03), "m": screen},
+		{"c": Vector3(0, 1.16, 0.61), "s": Vector3(0.42, 0.03, 0.02), "m": goo},
+		{"c": Vector3(0, 1.38, 0.61), "s": Vector3(0.28, 0.03, 0.02), "m": goo},
+	])
+	var fm := MeshInstance3D.new()
+	fm.mesh = frame
+	node.add_child(fm)
+
+	# 中央萃取罐：玻璃壳 + 发光液体 + 顶盖
+	_station_cyl(node, Vector3(0, 1.42, 0), 0.52, 1.34, glass, 20)
+	_station_cyl(node, Vector3(0, 1.30, 0), 0.44, 1.02, goo, 20)
+	_station_cyl(node, Vector3(0, 2.10, 0), 0.58, 0.16, metal_hi, 20)
+	_station_cyl(node, Vector3(0, 1.06, 0), 0.58, 0.12, metal, 20)
+
+	# 两侧小台：左孵宠物，右放药剂
+	var pods := Art.build_voxel_mesh([
+		{"c": Vector3(-1.02, 0.50, 0.34), "s": Vector3(0.42, 0.56, 0.42), "m": metal},
+		{"c": Vector3(-1.02, 0.82, 0.34), "s": Vector3(0.54, 0.10, 0.54), "m": metal_hi},
+		{"c": Vector3(1.02, 0.50, 0.34), "s": Vector3(0.42, 0.56, 0.42), "m": metal},
+		{"c": Vector3(1.02, 0.82, 0.34), "s": Vector3(0.54, 0.10, 0.54), "m": metal_hi},
+	])
+	var pm := MeshInstance3D.new()
+	pm.mesh = pods
+	node.add_child(pm)
+
+	# 孵化舱：青绿色的宠物蛋
+	var egg := MeshInstance3D.new()
+	egg.mesh = BossEgg._mesh
+	egg.material_override = BossEgg._mat_pet
+	egg.scale = Vector3.ONE * 0.56
+	egg.position = Vector3(0, 0.10, 0)
+	egg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var egg_root := Node3D.new()
+	egg_root.add_child(egg)
+	_station_add_item(node, "gene_pet", Vector3(-1.02, 0.98, 0.34), 0.30,
+		"孵化 · 1 宝宝蛋", egg_root, Color(0.40, 1.0, 0.82), -0.14, 0.62)
+
+	# 药剂架：一支发光小瓶
+	var vial_root := Node3D.new()
+	var vial := Art.build_voxel_mesh([
+		{"c": Vector3(0, 0.16, 0), "s": Vector3(0.20, 0.36, 0.20), "m": glass},
+		{"c": Vector3(0, 0.14, 0), "s": Vector3(0.13, 0.20, 0.13), "m": goo},
+		{"c": Vector3(0, 0.37, 0), "s": Vector3(0.09, 0.10, 0.09), "m": metal_hi},
+		{"c": Vector3(0, 0.44, 0), "s": Vector3(0.16, 0.04, 0.16), "m": dark},
+	])
+	var vm := MeshInstance3D.new()
+	vm.mesh = vial
+	vial_root.add_child(vm)
+	_station_add_item(node, "gene_serum", Vector3(1.02, 0.92, 0.34), 0.30,
+		"药剂 · 1 宝宝蛋", vial_root, Color(0.55, 1.0, 0.62), -0.08, 0.62)
+
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 1.55, 0.85)
+	lamp.light_color = Color(0.38, 1.0, 0.68)
+	lamp.light_energy = 2.2
+	lamp.omni_range = 7.5
+	lamp.shadow_enabled = false
+	node.add_child(lamp)
+
+	_station_collision(node, Vector3(2.56, 1.5, 1.2), Vector3(0, 0.75, 0))
+
+
+## 装备兑换站：铁柜台 + 背板 + 挂在板上的鲨鱼榴弹（后面加武器只需再挂一件）。
+func _build_gear_station(node: Node3D) -> void:
+	var metal := Art.mat(Art.pixel_texture("gear_metal",
+		Color("#463c36"), [Color("#544840"), Color("#3a312c"), Color("#5f5249")], Color("#2a2320")))
+	var metal_hi := Art.mat(null, Color("#8a7768"))
+	var dark := Art.mat(null, Color("#1d1a19"))
+	var orange := StandardMaterial3D.new()
+	orange.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	orange.albedo_color = Color(1.0, 0.58, 0.24)
+	orange.emission_enabled = true
+	orange.emission = Color(1.0, 0.42, 0.12)
+	orange.emission_energy_multiplier = 1.1
+	var shark_blue := Art.mat(null, Color("#5f7f96"))
+	var tooth := Art.mat(null, Color("#f0ead8"))
+
+	var body := Art.build_voxel_mesh([
+		{"c": Vector3(0, 0.52, 0), "s": Vector3(2.30, 1.04, 0.92), "m": metal},
+		{"c": Vector3(0, 1.08, 0), "s": Vector3(2.46, 0.10, 1.02), "m": metal_hi},
+		# 背板 + 三道横槽
+		{"c": Vector3(0, 1.98, -0.40), "s": Vector3(2.30, 1.62, 0.12), "m": dark},
+		{"c": Vector3(0, 2.66, -0.40), "s": Vector3(2.42, 0.10, 0.16), "m": metal_hi},
+		{"c": Vector3(-0.70, 1.98, -0.32), "s": Vector3(0.06, 1.44, 0.06), "m": metal},
+		{"c": Vector3(0.70, 1.98, -0.32), "s": Vector3(0.06, 1.44, 0.06), "m": metal},
+		{"c": Vector3(0, 1.34, -0.28), "s": Vector3(2.06, 0.08, 0.26), "m": metal},
+		# 柜台前的两盏小警示灯
+		{"c": Vector3(-0.92, 1.14, 0.42), "s": Vector3(0.10, 0.08, 0.06), "m": orange},
+		{"c": Vector3(0.92, 1.14, 0.42), "s": Vector3(0.10, 0.08, 0.06), "m": orange},
+	])
+	var bm := MeshInstance3D.new()
+	bm.mesh = body
+	node.add_child(bm)
+
+	# 挂在背板上的鲨鱼榴弹展示模型（枪口朝东，别穿进背板）
+	var gun_root := Node3D.new()
+	var gun := Art.build_voxel_mesh([
+		{"c": Vector3(0, 0, -0.30), "s": Vector3(0.26, 0.30, 0.56), "m": metal_hi},   # 机匣
+		{"c": Vector3(0, 0.01, 0.26), "s": Vector3(0.22, 0.24, 0.62), "m": shark_blue},  # 粗炮管
+		{"c": Vector3(0, 0.01, 0.58), "s": Vector3(0.26, 0.28, 0.10), "m": shark_blue},  # 鲨鱼嘴
+		{"c": Vector3(0, -0.12, 0.62), "s": Vector3(0.20, 0.06, 0.08), "m": dark},
+		{"c": Vector3(-0.09, -0.09, 0.63), "s": Vector3(0.04, 0.08, 0.05), "m": tooth},
+		{"c": Vector3(0.09, -0.09, 0.63), "s": Vector3(0.04, 0.08, 0.05), "m": tooth},
+		{"c": Vector3(0, -0.09, 0.63), "s": Vector3(0.04, 0.07, 0.05), "m": tooth},
+		{"c": Vector3(0, -0.20, -0.06), "s": Vector3(0.30, 0.30, 0.26), "m": dark},   # 弹鼓
+		{"c": Vector3(0, -0.22, -0.52), "s": Vector3(0.16, 0.30, 0.18), "m": metal},  # 握把
+		{"c": Vector3(0, 0.02, -0.62), "s": Vector3(0.24, 0.24, 0.34), "m": metal},   # 枪托
+		{"c": Vector3(0, 0.17, 0.10), "s": Vector3(0.06, 0.06, 0.34), "m": metal_hi},  # 顶部导轨
+	])
+	var gm := MeshInstance3D.new()
+	gm.mesh = gun
+	gun_root.add_child(gm)
+	gun_root.scale = Vector3.ONE * 1.18
+	_station_add_item(node, "gear_shark", Vector3(0, 1.92, -0.10), 0.62,
+		"鲨鱼榴弹 · 1 宝宝蛋", gun_root, Color(1.0, 0.62, 0.26), 0.0, 0.80)
+
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 2.05, 0.75)
+	lamp.light_color = Color(1.0, 0.62, 0.30)
+	lamp.light_energy = 1.9
+	lamp.omni_range = 7.0
+	lamp.shadow_enabled = false
+	node.add_child(lamp)
+
+	_station_collision(node, Vector3(2.56, 1.2, 1.15), Vector3(0, 0.60, 0))
+
+
+## 每帧：交互物件轻轻上下浮
+func station_tick(delta: float) -> void:
+	for it in station_items:
+		it["t"] = float(it["t"]) + delta
+		var holder: Node3D = it["node"]
+		if is_instance_valid(holder):
+			holder.position.y = float(it["base_y"]) + sin(float(it["t"]) * 1.7) * 0.035
+
+
+## 准星瞄中哪个交互点就点亮哪个光环
+func station_highlight(kind: String) -> void:
+	for it in station_items:
+		var m: StandardMaterial3D = it["ring"]
+		var c: Color = it["ring_color"]
+		var on: bool = String(it["kind"]) == kind
+		m.albedo_color = Color(c.r, c.g, c.b, 0.72 if on else 0.24)
 
 
 ## 烤炉：买下平底锅之后才出现，就搭在摊位侧后方（局部 OVEN_OFFSET）。

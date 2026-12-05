@@ -43,6 +43,8 @@ var hp := MAX_HP
 var max_hp := MAX_HP
 var alive := true
 var dying := false
+## Boss 种类标记：main 按它判断「这一种是不是已经被打死过」（宝宝蛋只掉首杀）
+var boss_kind := "shark"
 
 var _bite_cd := 0.0
 var _charge_cd := 2.5

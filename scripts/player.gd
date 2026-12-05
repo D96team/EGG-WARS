@@ -30,6 +30,7 @@ var bob := 0.0
 var bob_amp := 0.0
 var hp := 100
 var max_hp := 100
+var speed_mult := 1.0      # 基因药剂加成（1 = 基础移速），main 在换药剂时写入
 var hurt_cd := 0.0
 var alive := true
 var test_lock := false      # 仅自动测试用：headless 下没有真窗口，绕过捕获检查
@@ -118,7 +119,7 @@ func _physics_process(delta: float) -> void:
 		rt /= l
 
 	var sprinting := Input.is_physical_key_pressed(KEY_SHIFT)
-	var speed := SPRINT_SPEED if sprinting else SPEED
+	var speed := (SPRINT_SPEED if sprinting else SPEED) * speed_mult
 	var sy := sin(yaw)
 	var cy := cos(yaw)
 	var dir := Vector3(-sy * fw + cy * rt, 0.0, -cy * fw - sy * rt)
@@ -152,12 +153,14 @@ func _physics_process(delta: float) -> void:
 ## 每帧算一次散布：基础 + 移动 + 空中 + 连射累积
 func _update_spread(delta: float) -> void:
 	var hs := Vector2(velocity.x, velocity.z).length()
+	var walk_speed: float = SPEED * speed_mult
+	var sprint_speed: float = SPRINT_SPEED * speed_mult
 	var s := SPREAD_IDLE
-	if hs <= SPEED:
-		s += SPREAD_WALK * clampf(hs / SPEED, 0.0, 1.0)
+	if hs <= walk_speed:
+		s += SPREAD_WALK * clampf(hs / walk_speed, 0.0, 1.0)
 	else:
 		s += SPREAD_WALK
-		s += (SPREAD_SPRINT - SPREAD_WALK) * clampf((hs - SPEED) / maxf(SPRINT_SPEED - SPEED, 0.1), 0.0, 1.0)
+		s += (SPREAD_SPRINT - SPREAD_WALK) * clampf((hs - walk_speed) / maxf(sprint_speed - walk_speed, 0.1), 0.0, 1.0)
 	if not is_on_floor():
 		s += SPREAD_AIR
 	spread_extra = maxf(0.0, spread_extra - SPREAD_RECOVER * delta)

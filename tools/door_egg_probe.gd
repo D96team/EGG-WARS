@@ -78,6 +78,8 @@ func run() -> void:
 	world.compute_flow(c + normal * 2.0)
 	check(world.dist[world._idx(far_cell.x, far_cell.y)] >= 0, "opening reconnects the flow field")
 	game._bag_set(2, game.ITEM_EGG, 2)
+	game.slot = 2                          # E 只吃手上那格
+	game._hand_refresh(false)
 	var key := InputEventKey.new()
 	key.keycode = KEY_E
 	key.pressed = true
@@ -85,20 +87,34 @@ func run() -> void:
 	key.echo = true
 	game._input(key)
 	check(game._bag_count(game.ITEM_EGG) == 1, "holding E consumes once")
-	game._bag_set(2, game.ITEM_BOSS_EGG, 2)
-	game._bag_set(3, game.ITEM_PET_EGG, 3)
-	check(game._throw_egg(false) and not game._throw_egg(false), "one pending boss")
-	check(game._throw_egg(true) and game._throw_egg(true) and not game._throw_egg(true), "two pending pets")
-	check(game._bag_count(game.ITEM_BOSS_EGG) == 1 and game._bag_count(game.ITEM_PET_EGG) == 1, "rejected eggs retained")
-	for egg in game.thrown_eggs:
-		egg._hatch()
-	check(game.sharks.size() == 1 and game.pets.size() == 2, "hatch reservations")
+	game._bag_set(2, game.ITEM_BOSS_EGG, 4)
+	game.slot = 2                          # E 只放手上那颗 Boss 蛋
+	game._hand_refresh(false)
+	check(game._place_boss_egg() and not game._place_boss_egg(), "one incubating boss egg")
+	check(game._bag_count(game.ITEM_BOSS_EGG) == 3, "rejected boss egg retained")
+	# 宝宝蛋才是升级材料：在基因提取站消耗，两只封顶，第三只被拦
+	game._bag_add(game.ITEM_PET_EGG, 3)
+	game.slot = game._bag_find(game.ITEM_PET_EGG)   # 兑换只认手持那格
+	game._hand_refresh(false)
+	game._station_pet()
+	game._station_pet()
+	game._station_pet()
+	check(game.pets.size() == 2 and game._bag_count(game.ITEM_PET_EGG) == 1, "two pets max via gene station")
+	# 地上那颗蛋打碎破壳 → 敌对 Boss 出现
+	for egg in game.incubators:
+		egg.damage(9999.0)
+	game._update_incubators(0.05)
+	check(game.sharks.size() == 1 and game.pets.size() == 2, "incubating egg hatches a boss")
 	game._start_game()
 	game._bag_set(2, game.ITEM_BOSS_EGG, 1)
-	game._throw_egg(false)
+	game.slot = 2
+	game._hand_refresh(false)
+	game._place_boss_egg()
 	game._start_game()
-	check(game.thrown_eggs.is_empty() and game.sharks.is_empty() and game.pets.is_empty(), "restart with pending egg")
+	check(game.incubators.is_empty() and game.sharks.is_empty() and game.pets.is_empty(), "restart with incubating egg")
 	game._bag_set(2, game.ITEM_BOSS_EGG, 1)
-	check(game._throw_egg(false), "reservation released")
+	game.slot = 2
+	game._hand_refresh(false)
+	check(game._place_boss_egg(), "incubation slot released")
 	print("[DOORS-EGGS] ", "PASS" if failures.is_empty() else str(failures))
 	preload("res://scripts/check_exit.gd").finish(self, game, 0 if failures.is_empty() else 1)

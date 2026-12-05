@@ -21,10 +21,10 @@ func _run() -> void:
 
 	# ---- 1. 叠加溢出 ----
 	m._bag_init()
-	m._bag_set(2, "pet_egg", 8)          # 一格 8/9
-	var before: int = m._bag_count("pet_egg")
-	var at: int = m._bag_add("pet_egg", 3)   # 想塞 3 个
-	var after: int = m._bag_count("pet_egg")
+	m._bag_set(2, "boss_egg", 8)          # 一格 8/9
+	var before: int = m._bag_count("boss_egg")
+	var at: int = m._bag_add("boss_egg", 3)   # 想塞 3 个
+	var after: int = m._bag_count("boss_egg")
 	print("[R2] 叠加上限 · 已有 %d，塞 3 个 → 实际 %d（应 9 上限 + 剩 2 进空格 = 11）· 落在第 %d 格" % [
 		before, after, at])
 
@@ -34,9 +34,10 @@ func _run() -> void:
 	m._bag_set(1, "knife", 1)
 	m._bag_set(2, "boss_egg", 9)
 	m._bag_set(3, "boss_egg", 9)
+	m._bag_set(4, "boss_egg", 9)
 	var p = load("res://scripts/pickup.gd").new()
 	m.add_child(p)
-	p.setup("pet_egg", 1)
+	p.setup("boss_egg", 1)
 	p.global_position = m.player.global_position
 	m.pickups.append(p)
 	m._update_pickups(0.016)
