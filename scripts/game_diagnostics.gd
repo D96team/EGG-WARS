@@ -29,6 +29,8 @@ func _ready() -> void:
 		call_deferred("_ui_preview")
 	if "--hud-rect" in argv:
 		call_deferred("_hud_rect_preview")
+	if "--recoil-probe" in argv:
+		call_deferred("_recoil_probe")
 	if "--ui-tab" in argv:
 		# 采景用：--ui-tab N 打开设置页并切到第 N 个页签（0=手感 1=操作 2=音频 3=画面）
 		var ti: int = 0
@@ -945,6 +947,60 @@ func _hud_rect_preview() -> void:
 			hotbar.position.x + hotbar.size.x])
 
 
+## 排障用：连射时打印垂直累积后坐力，定位「射一会就没后坐力」
+func _recoil_probe() -> void:
+	_start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var guns := ["pistol", "rifle", "shark_gun"]
+	for gun in guns:
+		var def: Dictionary = WeaponViewScript.DEFS[gun]
+		var cfg: Dictionary = def.get("recoil", {})
+		var amount: float = float(def.get("kick", 0.0))
+		var cap: float = float(cfg.get("recoil_max", 0.40))
+		player.recoil = 0.0
+		var interval: float = float(def.get("interval", 0.1))
+		var line := "[-PROBE] %-10s 间隔=%.3fs cap=%.2f 每枪画面角度(pitch+recoil+pulse)：" % [gun, interval, cap]
+		var hit_cap_at: int = -1
+		var pulse_after_cap: float = 0.0
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		player.pitch = 0.0
+		for i in 30:
+			# 模拟两枪之间的真实时间流逝：脉冲衰减，累积 recoil 不动
+			player.recoil_pulse *= exp(-interval * player.pulse_rate)
+			if player.recoil_pulse < 0.00001: player.recoil_pulse = 0.0
+			var before_view: float = player.pitch + player.recoil + player.recoil_pulse
+			player.apply_recoil(amount, cfg)
+			var after_view: float = player.pitch + player.recoil + player.recoil_pulse
+			if hit_cap_at < 0 and absf(player.recoil - cap) < 0.00001:
+				hit_cap_at = i + 1
+				pulse_after_cap = after_view - before_view
+			if i < 4 or i in [14, 15, 29]:
+				line += "%.4f(+%.4f) " % [after_view, after_view - before_view]
+		print(line)
+		print("[-PROBE]   共 %d 发顶到上限 %.2f；顶死后单发画面抬升=%.5f rad（必须 >0）" % [
+			hit_cap_at, cap, pulse_after_cap])
+
+	# 压枪抵扣：recoil 顶死后下压视角，必须能把累积值放掉，给后续射击腾空间
+	player.recoil = 0.20
+	player.pitch = 0.0
+	var view_before: float = player.pitch + player.recoil
+	player.apply_look_drop(0.08)
+	var view_after: float = player.pitch + player.recoil
+	# 画面 = pitch + recoil：玩家下压 0.08，画面就该精确下降 0.08（不多不少）
+	var expect_view: float = view_before - 0.08
+	print("[-PROBE] 压枪抵扣：recoil 0.20→%.3f pitch 0→%.3f；画面朝向 %.3f→%.3f（应=%.3f）" % [
+		player.recoil, player.pitch, view_before, view_after, expect_view])
+	var before_fire: float = player.recoil
+	player.apply_recoil(0.014, WeaponViewScript.DEFS["pistol"]["recoil"])
+	print("[-PROBE] 压枪后再开一枪：recoil %.3f→%.3f（应 >%.3f，证明后坐力复活）" % [
+		before_fire, player.recoil, before_fire])
+	player.recoil = 0.0
+	player.recoil_pulse = 0.0
+	player.pitch = 0.0
+
+
 # ---------------------------------------------------------------- 演示分镜
 ## 自动采景：依次站到 复活点 / 近窝 / 空旷场所 / 封闭房间 / 开火，
 ## 配合 --write-movie 导出帧序列挑帧检查画面。
@@ -1545,6 +1601,34 @@ func _auto_tick(delta: float) -> void:
 		weapon_view.recoil(0.9 * player.recoil_scale)
 		print("[AUTO] 枪身后坐随设置：scale=0 → punch=%.2f（应 0）" % weapon_view.punch)
 		player.recoil_scale = 1.0
+
+		# ---- 后坐力顶死后不能失效：每枪瞬时脉冲 + 压枪抵扣释放累积值
+		var pc: Dictionary = WeaponViewScript.DEFS["pistol"]["recoil"]
+		var pamount: float = float(WeaponViewScript.DEFS["pistol"]["kick"])
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		for i in 30:
+			player.recoil_pulse *= exp(-0.105 * player.pulse_rate)   # 模拟手枪射速间隔
+			player.apply_recoil(pamount, pc)
+		var capped: bool = absf(player.recoil - float(pc["recoil_max"])) < 0.00001
+		player.recoil_pulse *= exp(-0.105 * player.pulse_rate)   # 等这一枪的间隔
+		var pulse_before: float = player.recoil_pulse
+		player.apply_recoil(pamount, pc)
+		var pulse_lift: float = player.recoil_pulse - pulse_before
+		print("[AUTO] 后坐力顶死仍有效：累积到顶=%s 单发脉冲抬升=%.4f rad（应 >0）" % [
+			str(capped), pulse_lift])
+
+		var view0: float = player.pitch + player.recoil
+		player.apply_look_drop(0.08)
+		var view1: float = player.pitch + player.recoil
+		var freed: float = float(pc["recoil_max"]) - player.recoil
+		var freed_before: float = player.recoil
+		player.apply_recoil(pamount, pc)
+		print("[AUTO] 压枪释放后坐力：画面 %.3f→%.3f（应降 0.08）  recoil %.3f→%.3f（应回升）" % [
+			view0, view1, freed_before, player.recoil])
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+
 		settings_menu.cfg["msaa"] = 0
 		settings_menu._reset_defaults()
 		print("[AUTO] 恢复默认同步 MSAA：cfg=%d 下拉框=%d（都应 2）" % [

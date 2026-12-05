@@ -17,14 +17,25 @@ const SPREAD_FIRE_STEP := 0.0075 # 每发累积
 const SPREAD_FIRE_MAX := 0.028   # 累积上限
 const SPREAD_RECOVER := 0.075    # 停火后每秒回缩
 
+## 瞬时上抬 = 单发垂直幅度 * 该比例。脉冲会自行衰减掉，所以它只改变
+## 「这一枪的冲击形状」，不改变长期净累积（长期仍由 recoil 决定）。
+## 取 0.8：连射时每枪都有肉眼可见的上跳（约 0.6° 手枪 / 2.5° 鲨鱼枪），
+## 顶到 recoil_max 后也不会变成「打水漂」。
+const PULSE_RATIO := 0.8
+
 var spread := SPREAD_IDLE        # 当前总散布，HUD 准星直接读它
 var spread_extra := 0.0          # 连射累积的那部分
 
 var camera: Camera3D
 var yaw := 0.0
 var pitch := 0.0
-var recoil := 0.0
+var recoil := 0.0          # 累积上抬：不自动回正，只被玩家主动下压（压枪）消耗
 var recoil_yaw := 0.0
+## 每枪瞬时上抬脉冲：快速衰减，和 kick/shake 同性质，是「每枪咚一下」的冲击反馈。
+## 必须独立于累积 recoil —— 否则 recoil 顶到 recoil_max 后每枪增量被 clamp 成 0，
+## 表现就是「射一会就没后坐力了」。
+var recoil_pulse := 0.0
+var pulse_rate := 18.0     # 脉冲衰减速率（1/s），约 0.15 秒衰减干净
 var kick := 0.0          # 相机往后退的幅度，配合视角上跳做出「后座感」
 var bob := 0.0
 var bob_amp := 0.0
@@ -124,7 +135,18 @@ func _input(event: InputEvent) -> void:
 		return
 	yaw -= dx * mouse_sens
 	var dy_signed: float = dy if not invert_y else -dy
-	pitch = clampf(pitch - dy_signed * mouse_sens, -1.5, 1.5)
+	apply_look_drop(dy_signed * mouse_sens)
+
+
+## 玩家主动上下看：drop>0 为下压（压枪）。
+## 下压优先抵扣累积后坐力，画面下压总量不变（画面 = pitch + recoil），
+## 但能给下一枪腾出上抬空间。抽出来便于自动测试直接调用。
+func apply_look_drop(drop: float) -> void:
+	if drop > 0.0 and recoil > 0.0:
+		var absorbed: float = minf(recoil, drop)
+		recoil -= absorbed
+		drop -= absorbed
+	pitch = clampf(pitch - drop, -1.5, 1.5)
 
 
 func look_at_point(p: Vector3) -> void:
@@ -193,6 +215,9 @@ func _physics_process(delta: float) -> void:
 	var kd: float = exp(-delta * recoil_rate)
 	recoil_yaw *= kd
 	if absf(recoil_yaw) < 0.00001: recoil_yaw = 0.0
+	# 瞬时脉冲按指数衰减；累积 recoil 一行都不碰，保持「不回正」
+	recoil_pulse *= exp(-delta * pulse_rate)
+	if recoil_pulse < 0.00001: recoil_pulse = 0.0
 	kick *= exp(-delta * kick_rate)
 	if absf(kick) < 0.00001: kick = 0.0
 	shake_amp *= exp(-delta * shake_rate)
@@ -209,7 +234,7 @@ func _physics_process(delta: float) -> void:
 	var shx: float = shake_amp * sin(shake_t * 1.7)
 	var shy: float = shake_amp * sin(shake_t * 2.3 + 1.1) * 0.6
 	var shz: float = shake_amp * sin(shake_t * 1.3 + 2.2) * 0.5
-	camera.rotation.x = clampf(pitch + recoil + shx, -1.5, 1.5)
+	camera.rotation.x = clampf(pitch + recoil + recoil_pulse + shx, -1.5, 1.5)
 	camera.rotation.y = recoil_yaw + shy
 	camera.rotation.z = sin(bob * 0.5) * 0.006 * bob_amp + view_lean + shz
 
@@ -233,9 +258,10 @@ func _update_spread(delta: float) -> void:
 
 ## 带散布的瞄准方向：yaw/pitch 加上按 aim_recoil_factor 缩放的垂直/水平后坐力，
 ## 但不认镜头抖动与 bob —— 子弹跟着枪口走（硬核压枪），随机抖动不影响命中判定。
+## recoil_pulse 也算进枪口朝向，这样累积到上限后每发子弹仍跟着当发的冲击走。
 func aim_dir() -> Vector3:
 	var aim_yaw: float = yaw + recoil_yaw * aim_recoil_factor
-	var aim_pitch: float = clampf(pitch + recoil * aim_recoil_factor, -1.5, 1.5)
+	var aim_pitch: float = clampf(pitch + (recoil + recoil_pulse) * aim_recoil_factor, -1.5, 1.5)
 	# 与 camera.rotation 的默认 YXZ 欧拉序一致：R = Ry(aim_yaw) * Rx(aim_pitch)
 	var b: Basis = Basis(Vector3.UP, aim_yaw) * Basis(Vector3.RIGHT, aim_pitch)
 	var d: Vector3 = -b.z
@@ -255,6 +281,10 @@ func apply_recoil(amount: float, cfg: Dictionary = {}) -> void:
 		return
 	# 垂直固定往上（不回正，靠玩家手动压枪）、水平左右随机（按 recover 回正）；两轴都有累积上限
 	recoil = clampf(recoil + vert * randf_range(0.82, 1.18), 0.0, float(r.get("recoil_max", 0.40)))
+	# 瞬时脉冲每枪「重新触发」而不是累加——累加到上限会饱和，照样变成没后坐力。
+	# 直接赋值保证每枪都把脉冲顶回基准（残留部分正常情况下已衰减到很低）；
+	# 随机因子让每枪力度略有差别。
+	recoil_pulse = vert * PULSE_RATIO * randf_range(0.85, 1.15)
 	recoil_yaw = clampf(recoil_yaw + randf_range(-1.0, 1.0) * vert * float(r.get("yaw_ratio", 0.09)),
 		-float(r.get("yaw_max", 0.06)), float(r.get("yaw_max", 0.06)))
 	kick = minf(kick + vert * float(r.get("kick_ratio", 1.8)), float(r.get("kick_max", 0.062)))
