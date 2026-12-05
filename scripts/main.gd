@@ -924,6 +924,7 @@ func _start_game() -> void:
 	player.position = Vector3(sp.x, 0.06, sp.z)
 	player.yaw = 0.0
 	player.pitch = 0.0
+	player.reset_view_state()    # 竖直 recoil 不回正：死在连射里不清会让新局开局视角歪掉
 	_overlay.visible = false
 	_capture_mouse()
 	_announce("DAY 1", "本关 %d 颗蛋" % quota)
@@ -967,10 +968,8 @@ func _apply_settings(d: Dictionary) -> void:
 	if player != null:
 		player.mouse_sens = float(d.get("sens", 0.0022))
 		player.invert_y = bool(d.get("invert_y", false))
-		player.recoil_scale = float(d.get("recoil", 1.0))
-		# 命中判定吃多少后坐力（0~1，默认 1=子弹跟枪口，硬核压枪）。
-		# 垂直后坐不回正，靠玩家下压鼠标抵消；recoil_max 只封顶不回正。
-		player.aim_recoil_factor = float(d.get("aim_recoil", 1.0))
+		# 后坐力不在设置页暴露：recoil_scale / aim_recoil_factor 保留代码默认值，
+		# 武器的实际手感由 WEAPON_DEFS 的 recoil / view 表决定。
 		player.set_fov(float(d.get("fov", 76.0)))
 	if audio != null:
 		audio.set_volume(float(d.get("volume", 1.0)))
@@ -2849,18 +2848,20 @@ func _try_fire() -> void:
 	ammo -= 1
 	fire_cd = float(w["interval"])
 	# 后坐力参数按武器区分（方向/回正/抖动各枪不同）；DEFS 里没配置的枪传空表，由 player 侧兜底
-	player.fire(float(w.get("kick", 0.016)), w.get("recoil", {}))
+	# fire() 返回本发方向（apply_recoil 之前采样），命中判定必须复用它，
+	# 否则在 apply_recoil 之后再 aim_dir() 会让子弹偏向本发上抬后的枪口。
+	var shot_dir: Vector3 = player.fire(float(w.get("kick", 0.016)), w.get("recoil", {}))
 	if weapon_view != null:
 		weapon_view.recoil(0.9 * player.recoil_scale, w.get("view", {}))
 		weapon_view.flash()                   # 枪口火光
 	if String(w.get("projectile", "")) == "shark":
 		audio.play("shot", 0.42, 0.76)
 		audio.play("engine", 0.32, 0.92)
-		_fire_shark_grenade(int(round(120.0 * _dmg_mult())))
+		_fire_shark_grenade(int(round(120.0 * _dmg_mult())), shot_dir)
 	else:
 		audio.play("shot", 0.22, randf_range(1.22, 1.38))
 		var endp: Vector3 = _raycast_shot(int(round(float(w["dmg"]) * _dmg_mult())),
-			float(w["range"]))
+			float(w["range"]), shot_dir)
 		if weapon_view != null:
 			_spawn_tracer(weapon_view.muzzle_world(), endp)
 	if ammo <= 0:
@@ -2868,8 +2869,11 @@ func _try_fire() -> void:
 
 
 ## 鲨鱼榴弹：把一颗会弹跳的小鲨鱼丢出去。伤害在弹体咬中时结算。
-func _fire_shark_grenade(dmg: int) -> void:
-	var dir: Vector3 = player.aim_dir()
+func _fire_shark_grenade(dmg: int, dir: Vector3 = Vector3.ZERO) -> void:
+	# 默认参数只为兼容旧调用；正常射击必须传 fire() 返回的本发方向，
+	# 否则榴弹会吃到本发刚加的后坐力，飞向准星上方。
+	if dir == Vector3.ZERO:
+		dir = player.aim_dir()
 	var g = SharkGrenadeScript.new()
 	add_child(g)
 	g.setup(world, self)
@@ -2939,9 +2943,11 @@ func _start_reload() -> void:
 
 
 ## 返回子弹应该停在哪儿的世界坐标（画弹道线用）
-func _raycast_shot(dmg: int = BULLET_DMG, shot_range: float = 70.0) -> Vector3:
+func _raycast_shot(dmg: int = BULLET_DMG, shot_range: float = 70.0, shot_dir: Vector3 = Vector3.ZERO) -> Vector3:
 	var from: Vector3 = player.camera.global_position
-	var dir: Vector3 = player.aim_dir()          # 带散布：移动/跳跃/连射都会偏
+	# 正常射击传 fire() 采过样的本发方向；直接调用（诊断脚本）才自己采样。
+	# 绝不能无条件 aim_dir()：fire() 之后 recoil 已经变了，会双重采样 + 弹着点偏高。
+	var dir: Vector3 = player.aim_dir() if shot_dir == Vector3.ZERO else shot_dir
 	# 先算这发子弹能飞多远：打中墙就停，弹道线画到墙面上
 	var endp: Vector3 = from + dir * shot_range
 	var space := get_world_3d().direct_space_state

@@ -1,5 +1,4 @@
 extends Control
-class_name HpBar
 ## 分段血条：外部写法完全不变——照旧 `size.x = 264.0 * ratio`、`color = 绿/红`。
 ## 内部 _draw 画纵向渐变 + 8 段暗缝 + 两端铜金卡扣；低血时按时间闪烁。
 ## 只负责显示，不改任何玩法数值。静态类型 GDScript；中文注释。

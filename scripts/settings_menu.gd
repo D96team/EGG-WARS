@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## 设置页：游戏里按 Esc 呼出，改完立即生效，关闭时写盘。
-## 分四页：手感（后坐力/顿帧/视野）、操作（灵敏度/反转）、音频、画面。
+## 分四页：手感（视野/顿帧）、操作（灵敏度/反转）、音频、画面。
+## 后坐力参数属于武器配置，只在代码/编辑器里调，不对玩家暴露。
 
 signal changed(cfg: Dictionary)
 signal closed
@@ -8,18 +9,12 @@ signal restart_requested
 signal open_requested
 
 const PATH := "user://settings.cfg"
-## 存档版本：老档里 aim_recoil 的旧默认是 0.0（当时「打枪不吃后坐力」），
-## 现在默认改成 1.0（子弹跟枪口）。不迁移的话老玩家会一直停在 0，
-## 体感是「枪口上飘但子弹不抬」——所以读到旧档时把这个键重置成新默认。
-const CFG_VER := 2
 const HudPlateScript := preload("res://scripts/ui/hud_plate.gd")
 
 const DEFAULTS := {
 	"sens": 0.0022,
 	"fov": 76.0,
 	"invert_y": false,
-	"recoil": 1.0,
-	"aim_recoil": 1.0,
 	"hitstop": true,
 	"crosshair": true,
 	"volume": 1.0,
@@ -57,18 +52,14 @@ func load_cfg() -> void:
 		for k in DEFAULTS.keys():
 			if f.has_section_key("game", k):
 				cfg[k] = f.get_value("game", k)
-		# 没有版本号 = 旧档（迁移前写入的）。只做一次，之后按玩家自己调的值存。
-		var ver: int = int(f.get_value("meta", "version", 1))
-		if ver < CFG_VER:
-			cfg["aim_recoil"] = DEFAULTS["aim_recoil"]
-			save_cfg()
+	# 旧档里残留的 recoil / aim_recoil 键不会被读取（不在 DEFAULTS 里），
+	# 下次 save_cfg() 用新 cfg 整体覆盖时自然清掉，不需要迁移逻辑。
 
 
 func save_cfg() -> void:
 	var f := ConfigFile.new()
 	for k in cfg.keys():
 		f.set_value("game", k, cfg[k])
-	f.set_value("meta", "version", CFG_VER)
 	f.save(PATH)
 
 
@@ -324,13 +315,9 @@ func _check(page: VBoxContainer, key: String, nm: String) -> void:
 # ---- 手感
 func _build_feel(p: VBoxContainer) -> void:
 	_slider(p, "fov", "视野 FOV", 60.0, 110.0, 1.0, func(x: float) -> String: return "%d°" % int(x))
-	_slider(p, "recoil", "后坐力强度", 0.0, 1.5, 0.05, func(x: float) -> String: return "%d%%" % int(x * 100.0))
-	# 标签只写短名，括号里的解释交给下面两行常驻说明 —— 长标签会把整行撑宽
-	_slider(p, "aim_recoil", "后坐力影响弹道", 0.0, 1.0, 0.01,
-		func(x: float) -> String: return "%d%%" % int(x * 100.0))
 	_check(p, "hitstop", "命中顿帧（打中/打死时的时间停顿）")
 	var tip := Label.new()
-	tip.text = "顿帧关掉之后手感会变「软」，但连续射击时画面更稳。\n弹道影响默认 1：子弹跟枪口硬核压枪；调到 0 则判定最稳。"
+	tip.text = "顿帧关掉之后手感会变「软」，但连续射击时画面更稳。\n后坐力按武器配置固定，调试参数见 README 的开发速查。"
 	tip.modulate = Color(1, 1, 1, 0.72)
 	tip.add_theme_font_size_override("font_size", 16)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

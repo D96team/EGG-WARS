@@ -1528,14 +1528,13 @@ func _auto_tick(delta: float) -> void:
 			settings_menu._sliders.size(), settings_menu._checks.size(),
 			settings_menu._tabs.get_tab_count()])
 		settings_menu.cfg["fov"] = 95.0
-		settings_menu.cfg["recoil"] = 0.5
 		settings_menu.cfg["hitstop"] = false
 		settings_menu.cfg["sens"] = 0.0040
 		settings_menu.cfg["crosshair"] = false
 		settings_menu.cfg["fullscreen"] = true
 		_apply_settings(settings_menu.cfg)
-		print("[AUTO] 设置生效：FOV %.0f→%.0f  后坐力=%.2f  顿帧=%s  灵敏度=%.4f  准星=%s  全屏=%s" % [
-			fov0, player.camera.fov, player.recoil_scale, hitstop_on,
+		print("[AUTO] 设置生效：FOV %.0f→%.0f  顿帧=%s  灵敏度=%.4f  准星=%s  全屏=%s" % [
+			fov0, player.camera.fov, hitstop_on,
 			player.mouse_sens, crosshair.visible, settings_menu.cfg["fullscreen"]])
 		# 必须在 close() 之前恢复默认 —— close() 会写盘，不然测试值就被存成玩家的设置了
 		settings_menu.cfg = settings_menu.DEFAULTS.duplicate()
@@ -1545,23 +1544,24 @@ func _auto_tick(delta: float) -> void:
 		settings_menu.close()
 		print("[AUTO] 设置页关闭：visible=%s paused=%s" % [settings_menu.visible, get_tree().paused])
 
-		# ---- 设置存档迁移：旧档 aim_recoil=0.0 必须被抬到新默认 1.0
+		# ---- 旧档残留的后坐力键不得被读回（设置页已移除这两项）
 		var mig := ConfigFile.new()
-		mig.set_value("game", "aim_recoil", 0.0)      # 迁移前的旧默认
+		mig.set_value("game", "recoil", 0.0)
+		mig.set_value("game", "aim_recoil", 0.0)
 		mig.set_value("game", "fov", 88.0)            # 玩家自己调过的要保住
-		mig.save(settings_menu.PATH)                  # 不写 meta/version = 旧档
+		mig.save(settings_menu.PATH)
 		settings_menu.load_cfg()
-		print("[AUTO] 旧档迁移：aim_recoil=%.2f（应 1.00）  fov=%.0f（应 88，玩家值不许被冲掉）" % [
-			float(settings_menu.cfg["aim_recoil"]), float(settings_menu.cfg["fov"])])
-		# 迁移后版本号要落盘，第二次读不能再重置（否则玩家调回 0 会被反复覆盖）
-		settings_menu.cfg["aim_recoil"] = 0.35
-		settings_menu.save_cfg()
-		settings_menu.load_cfg()
-		print("[AUTO] 迁移只做一次：aim_recoil=%.2f（应 0.35，玩家显式调的值要保住）" % [
-			float(settings_menu.cfg["aim_recoil"])])
+		print("[AUTO] 旧档后坐力键忽略：recoil=%s aim_recoil=%s（都应 false） fov=%.0f（应 88）" % [
+			settings_menu.cfg.has("recoil"), settings_menu.cfg.has("aim_recoil"),
+			float(settings_menu.cfg.get("fov", 0.0))])
 		settings_menu.cfg = settings_menu.DEFAULTS.duplicate()
 		_apply_settings(settings_menu.cfg)
-		settings_menu.save_cfg()
+		settings_menu.save_cfg()                      # 整体覆盖，顺手清掉旧档残留键
+		settings_menu.load_cfg()
+		var chk := ConfigFile.new()
+		chk.load(settings_menu.PATH)
+		print("[AUTO] 存档已清洗：recoil=%s aim_recoil=%s（都应 false）" % [
+			chk.has_section_key("game", "recoil"), chk.has_section_key("game", "aim_recoil")])
 
 		# ---- 本轮新增：HUD 计数 / 提示优先级 / 受伤红闪 / 得分飘字 / 孵化提示 / MSAA / 枪身手感
 		_update_hud()
@@ -1628,6 +1628,40 @@ func _auto_tick(delta: float) -> void:
 			view0, view1, freed_before, player.recoil])
 		player.recoil = 0.0
 		player.recoil_pulse = 0.0
+
+		# ---- 一发子弹只采样一次方向：命中判定必须复用 fire() 的返回值
+		# 若事后重新 aim_dir()，本发已加的 recoil 会把弹着点抬到准星上方。
+		var spread_save: float = player.spread
+		var extra_save: float = player.spread_extra
+		var alive_save: bool = player.alive
+		var pitch_save: float = player.pitch
+		var yaw_save: float = player.yaw
+		player.alive = true                 # 前面的死亡测试可能把玩家打死了
+		player.pitch = 0.0                  # 之前的测试把 pitch 推到 90°，clamp 会吃掉后坐力差异
+		player.yaw = 0.0
+		player.spread = 0.0                 # 关掉随机散布，只比后坐力造成的偏差
+		player.spread_extra = 0.0
+		var fired_dir: Vector3 = player.fire(0.05, pc)
+		var after_dir: Vector3 = player.aim_dir()   # fire() 已累加本发后坐力
+		var drift_deg: float = rad_to_deg(fired_dir.angle_to(after_dir))
+		print("[AUTO] 本发弹道不被本发后坐力污染：fire 与事后 aim_dir 差 %.2f°（应 >0；命中判定必须复用 fire 返回值）" % drift_deg)
+		player.spread = spread_save
+		player.spread_extra = extra_save
+		player.alive = alive_save
+		player.pitch = pitch_save
+		player.yaw = yaw_save
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+
+		# ---- 重开必须清后坐力：竖直 recoil 不回正，死在连射里会带进新局
+		player.recoil = 0.35
+		player.recoil_yaw = 0.04
+		player.recoil_pulse = 0.05
+		player.shake_amp = 0.03
+		player.kick = 0.05
+		_start_game()
+		print("[AUTO] 重开清后坐力：recoil=%.3f yaw=%.3f pulse=%.3f shake=%.3f（都应 0）" % [
+			player.recoil, player.recoil_yaw, player.recoil_pulse, player.shake_amp])
 
 		settings_menu.cfg["msaa"] = 0
 		settings_menu._reset_defaults()

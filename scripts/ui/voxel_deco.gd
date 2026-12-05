@@ -1,5 +1,4 @@
 extends RefCounted
-class_name VoxelDeco
 ## 体素装饰静态库：所有函数只通过传入的 CanvasItem 调 draw_*，
 ## 与 hotbar.gd 的图标同一套语汇；纯显示工具，不碰输入与布局。
 ## 静态类型 GDScript；中文注释。

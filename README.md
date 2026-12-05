@@ -73,7 +73,7 @@ Esc 打开设置页，游戏暂停并释放鼠标；改动即时生效，关闭�
 
 | 页 | 项目 |
 |---|---|
-| 手感 | 视野 FOV、后坐力强度、后坐力影响弹道（0~100%，默认 100%）、命中顿帧开关 |
+| 手感 | 视野 FOV、命中顿帧开关 |
 | 操作 | 鼠标灵敏度、反转 Y 轴、准星开关 |
 | 音频 | 主音量、静音 |
 | 画面 | 阴影开关、全屏、抗锯齿（关 / 2× / 4× / 8× MSAA） |
@@ -102,6 +102,8 @@ Esc 打开设置页，游戏暂停并释放鼠标；改动即时生效，关闭�
 | HUD 装饰（卡片 / 体素图标 / 分段血条） | `scripts/ui/voxel_deco.gd`（`COPPER` 主色、`panel()`、`icon()`）、`scripts/ui/hud_plate.gd`、`scripts/ui/hp_bar.gd` |
 
 **后坐力硬规则（第二轮已定稿）**：
+
+> 后坐力是武器/代码级参数，**不在玩家设置页出现**。`player.gd` 的 `recoil_scale` 与 `aim_recoil_factor` 保持代码默认值，不写进 `settings.cfg`，改手感请改 `DEFS[枪].recoil/.view`。
 
 - **竖直累积 `recoil` 不自动回正**，只被玩家主动下压（压枪）消耗。玩家鼠标下压多少，`apply_look_drop()` 就从 `recoil` 里扣多少，剩余部分才改 `pitch`；画面朝向 `pitch + recoil` 的下压总量精确等于玩家输入。水平 `recoil_yaw` 仍按 `recover` 回正。
 - **弹道跟随枪口**：`aim_recoil_factor` 默认 **1.0**，`aim_dir()` 把 `recoil` / `recoil_yaw` / `recoil_pulse` 乘进去，子弹真实飞向枪口指向。设成 0 时子弹不走后坐力（判定最稳），但枪口照常上抬 —— 那种组合会变成「视觉骗人」，只在调试对照时用。

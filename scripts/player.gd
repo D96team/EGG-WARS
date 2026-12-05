@@ -49,8 +49,10 @@ var test_lock := false      # 仅自动测试用：headless 下没有真窗口�
 # ---- 设置页可调项
 var mouse_sens := MOUSE_SENS
 var invert_y := false
-var recoil_scale := 1.0     # 后坐力总强度（0 = 完全没有，1.5 = 夸张）
 var fov := 76.0
+
+# ---- 代码级后坐力参数（不进设置页、不写 settings.cfg）
+var recoil_scale := 1.0     # 后坐力总强度（0 = 完全没有，1.5 = 夸张）
 
 # ---- 后坐力运行时状态：只作用于视觉相机，绝不写 yaw/pitch
 var shake_amp := 0.0        # 镜头抖动幅度（弧度）
@@ -73,6 +75,7 @@ const RECOIL_DEFAULTS := {
 	"kick_max": 0.062,      # 后推上限（米）
 }
 
+## 代码级调试参数，不对玩家暴露（设置页没有这一项，也不写 settings.cfg）。
 ## 命中判定吃多少后坐力：1 = 子弹完全跟枪口（垂直 recoil + 水平 recoil_yaw 都跟随）；
 ## 0 = 纯视觉（判定最稳，但枪口抬、子弹不抬）。默认 1 = 硬核压枪。
 ## 垂直 recoil 不自动回正：停火后枪口保持抬起，玩家下压鼠标改 pitch 是唯一归位路径；
@@ -91,6 +94,31 @@ func set_fov(v: float) -> void:
 	fov = clampf(v, 60.0, 110.0)
 	if camera != null:
 		camera.fov = fov
+
+
+## 重开一局时清掉所有视觉偏移。竖直 recoil 不自动回正，死了又没清的话
+## 新局开局视角会是歪的、还在抖 —— 必须显式归零。
+func reset_view_state() -> void:
+	recoil = 0.0
+	recoil_yaw = 0.0
+	recoil_pulse = 0.0
+	kick = 0.0
+	shake_amp = 0.0
+	shake_t = 0.0
+	bob = 0.0
+	bob_amp = 0.0
+	view_lean = 0.0
+	spread = SPREAD_IDLE
+	spread_extra = 0.0
+	move_speed01 = 0.0
+	move_strafe = 0.0
+	move_forward = 0.0
+	turn_rate = 0.0
+	_last_yaw = yaw
+	hurt_cd = 0.0
+	if camera != null:
+		camera.rotation = Vector3.ZERO
+		camera.position = Vector3(0, EYE, 0)
 
 signal shot_fired(from: Vector3, dir: Vector3)
 signal player_died
@@ -296,14 +324,17 @@ func apply_recoil(amount: float, cfg: Dictionary = {}) -> void:
 
 ## 兼容旧调用 fire(0.016) / fire(w["kick"])；新调用 fire(w["kick"], w.get("recoil", {}))。
 ## amount 仍是垂直上跳幅度，cfg 只覆盖方向/回正/抖动等差异项。
-func fire(amount: float = 0.016, recoil_cfg: Dictionary = {}) -> void:
+## 返回本发的实际射击方向：调用方必须把它传给命中判定，不能事后再调 aim_dir()
+## —— 那时 recoil 已经加上本发的量，会导致弹着点高于准星、且散布被采样两次。
+func fire(amount: float = 0.016, recoil_cfg: Dictionary = {}) -> Vector3:
 	if not alive:
-		return
+		return Vector3.FORWARD
 	spread_extra = minf(SPREAD_FIRE_MAX, spread_extra + SPREAD_FIRE_STEP)   # 连射越来越散
 	var from: Vector3 = camera.global_position
 	var dir: Vector3 = aim_dir()      # 必须在 apply_recoil 之前：本发判定不受本发后坐力影响
 	shot_fired.emit(from, dir)
 	apply_recoil(amount, recoil_cfg)
+	return dir
 
 
 func hurt(amount: int, from_pos := Vector3.ZERO) -> void:

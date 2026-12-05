@@ -1,5 +1,4 @@
 extends Control
-class_name HudPlate
 ## 通用 HUD 装饰件：半透明卡片 / 单体体素图标 / 仅四角括号。
 ## 纯显示层、MOUSE_FILTER_IGNORE、不进容器；加多少都不改变既有 Label 的坐标与锚点。
 ## 静态类型 GDScript；中文注释。
