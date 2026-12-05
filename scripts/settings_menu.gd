@@ -8,6 +8,10 @@ signal restart_requested
 signal open_requested
 
 const PATH := "user://settings.cfg"
+## 存档版本：老档里 aim_recoil 的旧默认是 0.0（当时「打枪不吃后坐力」），
+## 现在默认改成 1.0（子弹跟枪口）。不迁移的话老玩家会一直停在 0，
+## 体感是「枪口上飘但子弹不抬」——所以读到旧档时把这个键重置成新默认。
+const CFG_VER := 2
 const HudPlateScript := preload("res://scripts/ui/hud_plate.gd")
 
 const DEFAULTS := {
@@ -53,12 +57,18 @@ func load_cfg() -> void:
 		for k in DEFAULTS.keys():
 			if f.has_section_key("game", k):
 				cfg[k] = f.get_value("game", k)
+		# 没有版本号 = 旧档（迁移前写入的）。只做一次，之后按玩家自己调的值存。
+		var ver: int = int(f.get_value("meta", "version", 1))
+		if ver < CFG_VER:
+			cfg["aim_recoil"] = DEFAULTS["aim_recoil"]
+			save_cfg()
 
 
 func save_cfg() -> void:
 	var f := ConfigFile.new()
 	for k in cfg.keys():
 		f.set_value("game", k, cfg[k])
+	f.set_value("meta", "version", CFG_VER)
 	f.save(PATH)
 
 

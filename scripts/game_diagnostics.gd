@@ -1489,6 +1489,24 @@ func _auto_tick(delta: float) -> void:
 		settings_menu.close()
 		print("[AUTO] 设置页关闭：visible=%s paused=%s" % [settings_menu.visible, get_tree().paused])
 
+		# ---- 设置存档迁移：旧档 aim_recoil=0.0 必须被抬到新默认 1.0
+		var mig := ConfigFile.new()
+		mig.set_value("game", "aim_recoil", 0.0)      # 迁移前的旧默认
+		mig.set_value("game", "fov", 88.0)            # 玩家自己调过的要保住
+		mig.save(settings_menu.PATH)                  # 不写 meta/version = 旧档
+		settings_menu.load_cfg()
+		print("[AUTO] 旧档迁移：aim_recoil=%.2f（应 1.00）  fov=%.0f（应 88，玩家值不许被冲掉）" % [
+			float(settings_menu.cfg["aim_recoil"]), float(settings_menu.cfg["fov"])])
+		# 迁移后版本号要落盘，第二次读不能再重置（否则玩家调回 0 会被反复覆盖）
+		settings_menu.cfg["aim_recoil"] = 0.35
+		settings_menu.save_cfg()
+		settings_menu.load_cfg()
+		print("[AUTO] 迁移只做一次：aim_recoil=%.2f（应 0.35，玩家显式调的值要保住）" % [
+			float(settings_menu.cfg["aim_recoil"])])
+		settings_menu.cfg = settings_menu.DEFAULTS.duplicate()
+		_apply_settings(settings_menu.cfg)
+		settings_menu.save_cfg()
+
 		# ---- 本轮新增：HUD 计数 / 提示优先级 / 受伤红闪 / 得分飘字 / 孵化提示 / MSAA / 枪身手感
 		_update_hud()
 		print("[AUTO] HUD 场上信息：%s（应含 鸡 N · 蛋 N，不再显示 x/64）" % _lb_info.text.replace("\n", " / "))
