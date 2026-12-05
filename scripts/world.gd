@@ -3,10 +3,10 @@ extends Node3D
 ## 布局按 roguelike-3d-map.html 还原：中央公园广场（枢纽/出生点）+ 南/北/东/西 四条支路，
 ## 每条支路「空旷战场 → 迷宫」，南支路只有一段密集废墟。
 ##
-## 所有墙体都用游戏现有的同一套地牢石墙模块（assets/dungeon_wall/dungeon_wall.glb，
-## 5.1 × 10 × 5.1）逐格拼装：一格一块，按暴露方向旋转 90°，让砖缝浮雕始终朝向玩家；
-## 用 MultiMesh 一次画完，几百块墙只占一个 draw call。
-## 格子网格 grid 保留给寻路 / 视线遮挡 / 鸡群 AI 使用，格子边长 = 墙模块边长 CELL。
+## 墙体用 SurfaceTool 逐格铺「露在外面的平面」（_wall_quad），贴图只 load
+## assets/dungeon_wall/wall_albedo.png + wall_normal.png。原先想用 dungeon_wall.glb 逐格拼装，
+## 但它的三角面绕序与 Godot 相反（见下方弃用说明），已弃用，该 glb 不参与运行时。
+## 格子网格 grid 保留给寻路 / 视线遮挡 / 鸡群 AI 使用，格子边长 = CELL。
 
 const GRID := 51                 # 51 × 5.1 ≈ 260 米见方
 const CELL := 5.1

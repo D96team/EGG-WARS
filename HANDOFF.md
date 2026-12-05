@@ -69,6 +69,9 @@
 
 ```
 EggWars/
+│  ⚠️ 以下目录树是 2026-11-28 的快照，行数 / 体积 / 机制描述均已失真，
+│  ⚠️ 且缺 7 个新脚本（boss_incubator / chicken_cage / shark_grenade + 4 个 preview_*）。
+│  ⚠️ 现状以 HANDOFF-NEXT.md 与源码为准，勿照本树判断文件是否存在。
 ├── project.godot            25 行  1280×720 / gl_compatibility / msaa_3d=2 / 60Hz
 ├── main.tscn                 6 行  单 Node3D + main.gd
 ├── scripts/
