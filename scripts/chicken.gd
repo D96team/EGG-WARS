@@ -16,6 +16,17 @@ const ATK_DMG := 7
 const GREEN := Color(0.16, 0.62, 0.27)
 const MINI_SCALE := 0.2        # 迷你鸡：五分之一体型
 
+## ---- 开智鸡（smart）----
+## 模样和普通鸡一模一样，只在行为上偷偷变聪明：靠近玩家时每 1.6 秒掷一次 50%，
+## 中了就「冲刺」一段 —— 移速 ×1.2，同时沿正弦横向摆动走 S 形，很难直线瞄。
+const SMART_DASH_CHANCE := 0.5     # 靠近玩家时每次判定的概率
+const SMART_DASH_SPEED := 1.2      # 冲刺期间移速倍率（+20%）
+const SMART_DASH_TIME := 1.3       # 一次冲刺持续多久
+const SMART_DASH_CD := 1.6         # 两次判定的间隔
+const SMART_NEAR := 12.0           # 多近算「靠近角色」（比 10 米的追击视野稍宽）
+const SMART_WEAVE_AMP := 0.62      # S 形摆幅（横向分量 / 前进分量 ≈ 0.62 → 约 32°）
+const SMART_WEAVE_FREQ := 4.6      # 摆动角频率（弧度/秒），一个来回约 1.4 秒
+
 const Art := preload("res://scripts/art.gd")
 
 # ---- 静态资源（所有鸡共用一份顶点数据）
@@ -38,8 +49,10 @@ static var _built := false
 
 var hp := 25
 var max_hp := 25
-var speed := 2.2
+var speed := 2.64              # 2.2 × 1.2：全体鸡移速上调 20%（难度）
 var elite := false
+var smart := false             # 开智鸡：靠近时会冲刺 + S 形走位
+var caged := false             # 被鸡笼扣住：停 AI、不追不啄，但还能被打死
 var tier := 0
 var mini := false              # 迷你鸡（1/5 体型）
 var mini_scale := 1.0
@@ -59,6 +72,11 @@ var xray_on := false
 
 var _stuck_t := 0.0            # 顶着墙走不动的累计时间（用来触发绕行/侧滑）
 var _slide_side := 1.0         # 沿墙侧滑的方向，卡久了翻面
+
+var _dash_t := 0.0             # 开智鸡：本次冲刺剩余时间
+var _dash_cd := 0.0            # 开智鸡：下一次掷骰的冷却
+var _weave := 0.0              # 开智鸡：S 形走位的相位
+var _dashing := false          # 本帧是否在冲刺（腿部动画 / 前倾用）
 
 var body: MeshInstance3D
 var head_group: Node3D
@@ -324,6 +342,23 @@ func physics_tick(delta: float, eating_speed_zero: bool = false) -> void:
 	if d < 0.0001:
 		d = 0.0001
 
+	# 被鸡笼扣住：原地蹲下缩头，不追人、不啄人、不吃尸体。
+	# 依然留在 chickens 里（清场要算它），也依然能被准星打中 —— 笼子只是表现。
+	if caged:
+		var k0 := minf(1.0, delta * 9.0)
+		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, k0)
+		leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, k0)
+		body.position.y = lerpf(body.position.y, -0.10, k0)
+		head_group.position = head_group.position.lerp(
+			Vector3(0, HEAD_Y - 0.26, HEAD_Z - 0.05), k0)
+		head_group.rotation.x = lerpf(head_group.rotation.x, 0.28, k0)
+		# 关在篮子里会小幅度挣扎：头左右摆一点，不是完全静止的木头
+		head_group.rotation.y = sin(phase * 2.6) * 0.16
+		phase += delta * 2.4
+		peck = 0.0
+		atk_cd = maxf(atk_cd, 0.35)
+		return
+
 	var dir := Vector3.ZERO
 	if eat_target != null:
 		# 进食时站定，转身对着尸体
@@ -347,12 +382,33 @@ func physics_tick(delta: float, eating_speed_zero: bool = false) -> void:
 	if _push_out(delta, r):
 		dir = Vector3.ZERO
 
+	# ---- 开智鸡：靠近玩家时掷 50%，中了就冲一段（+20% 移速 + S 形走位）----
+	_dashing = false
+	if smart and eat_target == null and dir.length() > 0.01 and d < SMART_NEAR \
+			and world.visible_from(position, ppos):
+		_dash_cd = maxf(0.0, _dash_cd - delta)
+		if _dash_t > 0.0:
+			_dash_t = maxf(0.0, _dash_t - delta)
+			_dashing = true
+		elif _dash_cd <= 0.0:
+			_dash_cd = SMART_DASH_CD
+			if randf() < SMART_DASH_CHANCE:
+				_dash_t = SMART_DASH_TIME
+				_weave = 0.0
+				_dashing = true
+		if _dashing:
+			# 沿正弦左右摆：dir 上叠一个垂直分量，轨迹就是 S 形
+			_weave += delta * SMART_WEAVE_FREQ
+			var side := Vector3(-dir.z, 0.0, dir.x)
+			dir = (dir + side * sin(_weave) * SMART_WEAVE_AMP).normalized()
+
 	var moving := false
 	var want_move: bool = not eating_speed_zero \
 		and not (eat_target == null and d < 1.10 * sc) \
 		and dir.length() > 0.01
 	if want_move:
-		var spd := speed * (0.15 if peck > 0.0 else 1.0)
+		var spd: float = speed * (SMART_DASH_SPEED if _dashing else 1.0) \
+			* (0.15 if peck > 0.0 else 1.0)
 		var nx := position.x + dir.x * spd * delta
 		if not is_blocked(nx, position.z, r):
 			position.x = nx
@@ -406,8 +462,8 @@ func physics_tick(delta: float, eating_speed_zero: bool = false) -> void:
 			diff += TAU
 		rotation.y += diff * minf(1.0, delta * 9.0)
 
-	# 走路摆动
-	phase += delta * (1.2 + speed * 3.4)
+	# 走路摆动（冲刺时腿倒得更快，跑起来像在扑腾）
+	phase += delta * (1.2 + speed * 3.4 * (SMART_DASH_SPEED if _dashing else 1.0))
 	var swing := sin(phase * 2.0) * 0.35
 	if moving:
 		leg_l.rotation.x = swing
@@ -433,6 +489,7 @@ func physics_tick(delta: float, eating_speed_zero: bool = false) -> void:
 		var k4 := minf(1.0, delta * 10.0)
 		head_group.position = head_group.position.lerp(Vector3(0, HEAD_Y, HEAD_Z), k4)
 		head_group.rotation.x = lerpf(head_group.rotation.x, 0.0, k4)
+		head_group.rotation.y = lerpf(head_group.rotation.y, 0.0, k4)
 
 	# 头顶光点：远处适当放大（几十米外只有几个像素会看不见），但保持"小光点"不膨胀成光球；
 	# 再叠一点呼吸感。迷你鸡整只缩小到 0.2，这里按体型倒数补回来，光点大小才和普通鸡一致。

@@ -61,6 +61,15 @@ func first_empty() -> int:
 	return -1
 
 
+## 第一个空格，但跳过「手上这一格」——商店发货 / 站点兑换用：
+## 刚把手里的蛋交出去，那一格空了，新东西不该立刻顶到手上（玩家会觉得「蛋被替换了」）
+func first_empty_except(except_slot: int) -> int:
+	for i in bag.size():
+		if i != except_slot and item_id(i) == "":
+			return i
+	return -1
+
+
 ## 还能再塞下几个这种东西（叠满的格子不算）
 func room(id: String) -> int:
 	var cap := stack_limit(id)
@@ -76,7 +85,8 @@ func room(id: String) -> int:
 ## 塞东西：先叠同种，再从当前格 / 第一个空格找地方。
 ## 返回最后一个落点格子（一个都塞不下返回 -1）。
 ## 关键：n 比一格容量大时会继续往下一格放 —— 旧版只填「剩余容量」就 return，多出来的直接吃掉。
-func add_item(id: String, n: int, slot: int) -> int:
+## use_slot = false 时绝不占用手上那一格（商店买货 / 站点兑换用）。
+func add_item(id: String, n: int, slot: int, use_slot: bool = true) -> int:
 	var cap := stack_limit(id)
 	var left := n
 	var last := -1
@@ -90,7 +100,15 @@ func add_item(id: String, n: int, slot: int) -> int:
 				left -= put
 				last = i
 	while left > 0:
-		var at: int = slot if item_id(slot) == "" else first_empty()
+		var at := -1
+		if use_slot and item_id(slot) == "":
+			at = slot
+		elif not use_slot:
+			at = first_empty_except(slot)
+			if at < 0:
+				at = first_empty()        # 真的只剩手上这格了才退回原逻辑
+		else:
+			at = first_empty()
 		if at < 0:
 			break
 		var put2: int = mini(left, cap)
