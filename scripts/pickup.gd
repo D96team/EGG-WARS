@@ -107,8 +107,9 @@ static func _gun_mesh(p_kind: String) -> ArrayMesh:
 			]
 		"knife":
 			parts = [
-				{"c": Vector3(0, 0.045, -0.08), "s": Vector3(0.05, 0.035, 0.42), "m": m},
-				{"c": Vector3(0, 0.06, 0.20), "s": Vector3(0.07, 0.10, 0.18), "m": m},
+				{"c": Vector3(0, 0.055, -0.11), "s": Vector3(0.018, 0.050, 0.32), "m": m},
+				{"c": Vector3(0, 0.060, 0.064), "s": Vector3(0.166, 0.070, 0.030), "m": m},
+				{"c": Vector3(0, 0.060, 0.164), "s": Vector3(0.060, 0.062, 0.170), "m": m},
 			]
 		_:
 			parts = [{"c": Vector3(0, 0.08, 0), "s": Vector3(0.40, 0.16, 0.30), "m": m}]

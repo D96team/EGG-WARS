@@ -6,6 +6,14 @@ extends Control
 const FULL_W := 264.0
 const SEGMENTS := 8
 
+## 满血宽度。外部照旧只写 size.x；默认 264（玩家血条），
+## Boss 血条传 596 —— 分段暗缝按满血刻度切，掉血只截右侧，段位不漂。
+var full_w: float = FULL_W:
+	set(v):
+		if full_w != v:
+			full_w = v
+			queue_redraw()
+
 ## 同名属性 + setter：外部每帧赋值也不会白刷，值变了才重画
 var color: Color = Color(0.35, 0.85, 0.35):
 	set(v):
@@ -29,7 +37,7 @@ func _on_resized() -> void:
 
 
 func _process(delta: float) -> void:
-	var ratio: float = clampf(size.x / FULL_W, 0.0, 1.0)
+	var ratio: float = clampf(size.x / full_w, 0.0, 1.0)
 	if flicker_enabled and ratio <= 0.35:
 		_t += delta
 		queue_redraw()
@@ -43,7 +51,7 @@ func _draw() -> void:
 	var h: float = size.y
 	if w <= 0.0 or h <= 0.0:
 		return
-	var ratio: float = clampf(w / FULL_W, 0.0, 1.0)
+	var ratio: float = clampf(w / full_w, 0.0, 1.0)
 	var flash: float = 0.0
 	if flicker_enabled and ratio <= 0.35:
 		flash = 0.5 + 0.5 * sin(_t * 9.0)
@@ -57,8 +65,8 @@ func _draw() -> void:
 		var band_col: Color = c.darkened(0.32).lerp(c.lightened(0.24), t)
 		draw_rect(Rect2(0.0, float(i) * bh, w, ceilf(bh) + 1.0), band_col)
 
-	# 分段暗缝按满血 264 的刻度切，掉血只截右侧，段位不漂
-	var seg_w: float = FULL_W / float(SEGMENTS)
+	# 分段暗缝按满血刻度切，掉血只截右侧，段位不漂
+	var seg_w: float = full_w / float(SEGMENTS)
 	for i in range(1, SEGMENTS):
 		var x: float = float(i) * seg_w
 		if x >= w:

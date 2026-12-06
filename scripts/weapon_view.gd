@@ -8,22 +8,22 @@ const DEFS := {
 	"pistol": {
 		"name": "手枪", "dmg": 25, "mag": 12, "reload": 1.20,
 		"interval": 0.105, "melee": false, "range": 70.0, "kick": 0.014,
-		# 垂直上跳累积上限 0.20（不回正，靠压枪）；水平偏摆按 recover 快回正
-		"recoil": {"yaw_ratio": 0.30, "recover": 11.0, "recoil_max": 0.20,
+		# 垂直上跳不设上限、不回正（靠压枪）；水平偏摆按 recover 快回正
+		"recoil": {"yaw_ratio": 0.30, "recover": 11.0,
 			"shake_ratio": 0.50, "shake_decay": 18.0,
 			"kick_ratio": 0.55, "kick_recover": 13.0},
 		"view": {"view_recover": 9.0, "view_kick_scale": 1.0},
 	},
 	"knife": {
 		"name": "小刀", "dmg": 80, "mag": 0, "reload": 0.0,
-		"interval": 0.40, "melee": true, "range": 2.4, "kick": 0.0,
+		"interval": 0.40, "melee": true, "range": 3.6, "kick": 0.0,
 	},
 	"rifle": {
 		"name": "步枪", "dmg": 42, "mag": 30, "reload": 1.80,
 		"interval": 0.075, "melee": false, "range": 90.0, "kick": 0.010,
-		# 高射速：垂直累积上限 0.40，停火后枪口保持抬起、子弹跟枪口，必须手动压枪；
+		# 高射速：垂直累积不设上限，停火后枪口保持抬起、子弹跟枪口，必须手动压枪；
 		# 水平偏摆仍按 recover 快回正，抖动/枪身 punch 各自独立回正。
-		"recoil": {"yaw_ratio": 0.28, "recover": 15.0, "recoil_max": 0.40,
+		"recoil": {"yaw_ratio": 0.28, "recover": 15.0,
 			"shake_ratio": 0.40, "shake_decay": 22.0,
 			"kick_ratio": 0.50, "kick_recover": 16.0},
 		"view": {"view_recover": 12.0, "view_kick_scale": 0.8},
@@ -32,8 +32,8 @@ const DEFS := {
 		"name": "鲨鱼榴弹", "dmg": 0, "mag": 4, "reload": 2.10,
 		"interval": 0.85, "melee": false, "range": 60.0, "kick": 0.055,
 		"projectile": "shark",
-		# 单发间隔长：垂直累积上限 0.30，沉重感靠大抖幅（1.60）和强后推
-		"recoil": {"yaw_ratio": 0.45, "recover": 4.8, "recoil_max": 0.30,
+		# 单发间隔长：垂直累积不设上限，沉重感靠大抖幅（1.60）和强后推
+		"recoil": {"yaw_ratio": 0.45, "recover": 4.8,
 			"shake_ratio": 1.60, "shake_decay": 9.0,
 			"kick_ratio": 1.40, "kick_recover": 6.5, "kick_max": 0.095},
 		"view": {"view_recover": 4.5, "view_kick_scale": 1.4},
@@ -62,7 +62,7 @@ const XFORM := {
 ## 火光和弹道线都从这里出发，缩在枪管里面的话线会从枪身里穿出来
 const MUZZLE := {
 	"pistol": Vector3(0.21, -0.158, -0.590),
-	"knife": Vector3(0.255, -0.098, -0.735),
+	"knife": Vector3(0.256, -0.093, -0.730),  # v3 刀尖（整体 11° 旋转后）
 	"rifle": Vector3(0.19, -0.145, -1.175),
 	"shark_gun": Vector3(0.22, -0.135, -1.060),
 }
@@ -79,8 +79,19 @@ const SPARK_COUNT := 7
 const SPARK_LIFE := 0.16
 
 ## 3D 刀光：挂在相机前方的弧形闪光，每次挥刀扫出一道
-const SLASH_FX_SEC := 0.34             # 刀光总时长：前 38% 扫出，其余渐隐
-const SLASH_SWEEP_PART := 0.38
+const SLASH_FX_SEC := 0.34             # 刀光总时长（含起手等待 + 扫出 + 渐隐）
+const SLASH_FX_DELAY := 0.22           # 起手蓄力期间不出光，等刀真正劈出去
+const SLASH_SWEEP_PART := 0.26         # 扫出段占比，与挥刀的劈砍段对齐
+
+## 挥刀时间轴（占整刀时长的比例）：蓄力 → 劈砍 → 命中定格 → 收势
+const SWING_SEC := 0.30
+const SWING_WINDUP := 0.24
+const SWING_STRIKE := 0.26
+const SWING_HOLD := 0.14
+## 挥刀旋转支点 = 握柄中心（模型自身坐标）。绕手转刀，刀身才会在画面里横扫，
+## 绕相机原点转的话整把刀会被甩出画面。实际使用时要乘上 XFORM 的缩放，
+## 因为 holder 的缩放作用在子节点上，位置补偿是在 holder 的父空间里做的。
+const KNIFE_PIVOT_MODEL := Vector3(0.286, -0.147, -0.350)
 
 var holder: Node3D
 var model_root: Node3D      # 武器模型容器：切枪时只清它
@@ -98,6 +109,8 @@ var slash_fx: MeshInstance3D = null
 var slash_mat: StandardMaterial3D = null
 var slash_t := 0.0                  # 1 → 0，>0 表示刀光正在播放
 var slash_dir: int = 1              # +1 从左到右劈，-1 镜像（挥刀方向感）
+## 招式循环：0 左→右横砍，1 右→左横砍，2 前刺（CF 式左右连斩 + 突刺收尾）
+var slash_kind: int = 0
 
 var _base_pos := Vector3.ZERO
 var _base_scale := Vector3.ONE
@@ -213,9 +226,11 @@ func _process_slash(delta: float) -> void:
 		slash_fx.visible = false
 		return
 	var prog: float = 1.0 - slash_t                       # 0 → 1
-	var sweep: float = clampf(prog / SLASH_SWEEP_PART, 0.0, 1.0)
-	# 起手快速亮起，扫完后用二次方收尾，尾巴短促
-	var alpha: float = minf(1.0, prog * 7.0) * pow(slash_t, 1.6)
+	var sweep: float = clampf((prog - SLASH_FX_DELAY) / SLASH_SWEEP_PART, 0.0, 1.0)
+	var tail_start: float = SLASH_FX_DELAY + SLASH_SWEEP_PART
+	var tail: float = clampf((prog - tail_start) / (1.0 - tail_start), 0.0, 1.0)
+	# 扫出时立刻亮起，扫完后二次方收尾，尾巴短促
+	var alpha: float = minf(1.0, sweep * 6.0) * pow(1.0 - tail, 1.6)
 	slash_mat.albedo_color = Color(0.92, 0.98, 1.0, alpha)
 	slash_mat.emission_energy_multiplier = 1.4 + alpha * 0.9
 	_rebuild_slash_arc(sweep)
@@ -230,12 +245,15 @@ func _rebuild_slash_arc(sweep: float) -> void:
 	im.clear_surfaces()
 	if sweep <= 0.0:
 		return
-	# 相机前方：fx_root 局部，z 为负即前方。整条弧偏右下，配合右手持刀
-	var center := Vector3(0.06 * slash_dir, -0.10, -0.72)
-	var radius: float = 0.30
+	if slash_kind == 2:
+		_rebuild_thrust_streak(im, sweep)
+		return
+	# 相机前方：fx_root 局部，z 为负即前方。弧更大更靠前，配合 3.6 m 的挥砍范围
+	var center := Vector3(0.06 * slash_dir, -0.08, -0.82)
+	var radius: float = 0.44
 	# 起手在挥刀侧上方，扫向对侧下方；dir 镜像出左右两道轨迹
-	var a0: float = deg_to_rad(128.0)
-	var a1: float = deg_to_rad(-46.0)
+	var a0: float = deg_to_rad(160.0)
+	var a1: float = deg_to_rad(-20.0)
 	if slash_dir < 0:
 		a0 = PI - a0
 		a1 = PI - a1
@@ -248,7 +266,7 @@ func _rebuild_slash_arc(sweep: float) -> void:
 		var ang: float = a0 + span * f
 		# 两端收细、中段最宽，并在扫出末端整体变细，做出刀刃划过的锥度
 		var taper: float = sin(f * PI)
-		var width: float = (0.020 + 0.085 * taper) * (0.55 + 0.45 * sweep)
+		var width: float = (0.026 + 0.115 * taper) * (0.55 + 0.45 * sweep)
 		var d := Vector2(cos(ang), sin(ang))
 		var perp := Vector2(-d.y, d.x)
 		var mid := Vector2(center.x, center.y) + d * radius
@@ -256,6 +274,24 @@ func _rebuild_slash_arc(sweep: float) -> void:
 		var p_in: Vector2 = mid - perp * width
 		im.surface_add_vertex(Vector3(p_out.x, p_out.y, z))
 		im.surface_add_vertex(Vector3(p_in.x, p_in.y, z))
+	im.surface_end()
+
+
+## 前刺的刀光：一条从近到远、头粗尾细的直条，sweep 决定它刺出去多长
+func _rebuild_thrust_streak(im: ImmediateMesh, sweep: float) -> void:
+	var n: int = 10
+	var z_near: float = -0.42
+	var z_far: float = lerpf(z_near, -1.16, sweep)
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in n + 1:
+		var f: float = float(i) / float(n)
+		var z: float = lerpf(z_near, z_far, f)
+		# 起点略细、中段最粗、末端收尖：像被刀尖拉出来的一道气浪
+		var width: float = 0.014 + 0.052 * sin(clampf(f * 1.15, 0.0, 1.0) * PI)
+		var x: float = lerpf(0.050, 0.012, f)
+		var y: float = lerpf(-0.085, -0.055, f)
+		im.surface_add_vertex(Vector3(x + width, y, z))
+		im.surface_add_vertex(Vector3(x - width, y, z))
 	im.surface_end()
 
 
@@ -376,20 +412,70 @@ func _process(delta: float) -> void:
 	holder.rotation.z = 0.0
 	holder.rotation.y = 0.0
 
-	# 挥刀：抬手 → 劈下 → 收回
+	# 挥刀：蓄力 → 劈砍 → 命中定格 → 收势。
+	# 关键是要有「穿过画面」的轨迹：起手把刀拉向一侧，劈砍时横扫到另一侧并前送，
+	# 定格一小会儿再收回待机；抬手后直接落回原位看着只会像点头。
 	if _is_melee:
-		swing = minf(swing + delta * 4.4, 1.0)
-		var s := swing
-		var a := 0.0
-		if s < 0.32:
-			a = s / 0.32                       # 抬手
-		elif s < 0.56:
-			a = 1.0 - (s - 0.32) / 0.24        # 劈下
-		var t := smoothstep(0.0, 1.0, clampf(a, 0.0, 1.0))
-		holder.position += Vector3(0.10 * t, 0.17 * t, 0.03 * t)
-		holder.rotation.z = 1.30 * t
-		holder.rotation.x += -0.9 * t
-		holder.rotation.y = -0.32 * t
+		swing = minf(swing + delta / SWING_SEC, 1.0)
+		var s: float = swing
+		var w_pos: Vector3
+		var w_rot: Vector3
+		var s_pos: Vector3
+		var s_rot: Vector3
+		if slash_kind == 2:
+			w_pos = Vector3(0.010, 0.030, 0.030)      # 前刺：略收后拉
+			w_rot = Vector3(0.14, -0.04, 0.22)
+			s_pos = Vector3(0.010, -0.015, -0.320)     # 再整刀送出去
+			s_rot = Vector3(-0.06, 0.06, 0.05)
+		else:
+			# 刀光弧在 slash_dir=+1 时从左扫到右，所以起手侧取反，
+			# 保证「手往哪边挥」和「刀光往哪边扫」是同一个方向。
+			# 横砍以 yaw 为主：俯仰只留一点点，竖向起伏小才像横扫
+			var sgn: float = -float(slash_dir)
+			if sgn < 0.0:
+				# 起手在左侧：横着拉到画面左侧，刀尖约在屏幕 30% 处，仍完整可见
+				w_pos = Vector3(-0.200, 0.035, 0.010)
+				w_rot = Vector3(0.18, 1.10, -0.90)
+			else:
+				# 起手在右侧：刀本来就贴着右边，靠 yaw 转向而不是继续外推
+				w_pos = Vector3(0.020, 0.060, -0.020)
+				w_rot = Vector3(0.22, -0.80 * sgn, 0.85 * sgn)
+			if sgn < 0.0:
+				# 终点横扫到右侧，刀尖约 87%，整把刀仍在画面内
+				s_pos = Vector3(-0.040, -0.020, -0.060)
+				s_rot = Vector3(-0.12, -0.95, 0.65)
+			else:
+				s_pos = Vector3(-0.140, -0.020, -0.060)
+				s_rot = Vector3(-0.12, 1.05 * sgn, -0.65 * sgn)
+		var t_strike: float = SWING_WINDUP + SWING_STRIKE
+		var t_hold: float = t_strike + SWING_HOLD
+		var pos := Vector3.ZERO
+		var rot := Vector3.ZERO
+		if s < SWING_WINDUP:
+			var k: float = s / SWING_WINDUP
+			k = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)   # 起手快到位，才显得有备而来
+			pos = w_pos * k
+			rot = w_rot * k
+		elif s < t_strike:
+			var k2: float = (s - SWING_WINDUP) / SWING_STRIKE
+			k2 = k2 * k2 * (3.0 - 2.0 * k2)                # 劈砍中段最快，两端略收
+			pos = w_pos.lerp(s_pos, k2)
+			rot = w_rot.lerp(s_rot, k2)
+		elif s < t_hold:
+			var hk: float = (s - t_strike) / SWING_HOLD
+			var settle: float = 1.0 - 0.12 * hk             # 定格期间略微回弹，砍实了的顿感
+			pos = s_pos * settle
+			rot = s_rot * settle
+		else:
+			var rk: float = (s - t_hold) / maxf(1.0 - t_hold, 0.001)
+			rk = rk * rk * (3.0 - 2.0 * rk)
+			pos = (s_pos * 0.88).lerp(Vector3.ZERO, rk)
+			rot = (s_rot * 0.88).lerp(Vector3.ZERO, rk)
+		# 绕握柄支点转：位置补上 pivot - R*pivot，手始终留在右下角，刀身横扫画面
+		var pivot: Vector3 = KNIFE_PIVOT_MODEL * float(XFORM["knife"]["scale"])
+		var b := Basis.from_euler(rot)
+		holder.position += pos + (pivot - b * pivot)
+		holder.rotation += rot
 
 	# 换弹：整枪往下压、侧翻一点，弹匣掉出去再从下面插回来
 	if reload_t < 1.0:
@@ -475,9 +561,10 @@ func recoil(strength: float = 1.0, cfg: Dictionary = {}) -> void:
 
 func melee_swing() -> void:
 	swing = 0.0
-	# 每次挥刀都扫出一道 3D 刀光；方向左右交替，避免每刀都同一条轨迹
+	# 招式循环：左→右横砍 → 右→左横砍 → 前刺，左右连斩里夹一刀突刺
+	slash_kind = (slash_kind + 1) % 3
+	slash_dir = 1 if slash_kind == 0 else -1
 	slash_t = 1.0
-	slash_dir = -slash_dir
 	if slash_fx != null:
 		slash_fx.visible = true
 		slash_mat.albedo_color.a = 0.0
@@ -595,34 +682,33 @@ func _build_pistol() -> void:
 		Vector3(-0.45, 0.35, 0.15))
 
 
+## 方块兜底：按 v3 设计图把部件沿 11° 轴线错位摆好，和 GLB 的形体一致
+func _knife_fallback_part(size: Vector3, pos: Vector3, mat: Material) -> void:
+	var t := (pos.z + 0.5035) / 0.2585   # -1 刀尖 → +1 柄尾
+	var slanted := pos + Vector3(0.052 * t, -0.091 * t, 0.0)
+	_box(size, slanted, mat)
+
+
 func _build_knife() -> void:
 	if _spawn_model("knife"):
 		_right_arm(Vector3(0.275, -0.165, -0.20))
 		return
-	# 整把刀往左下斜着摆，露出刀面而不是一条侧边
-	var tilt := -0.42
-	var p := Vector3(0.255, -0.135, -0.44)
-	_box(Vector3(0.016, 0.062, 0.34), p + Vector3(0, 0.02, -0.10), _m_metal,
-		Vector3(0.10, 0, tilt))                                          # 刀身
-	_box(Vector3(0.006, 0.010, 0.31), p + Vector3(0, -0.013, -0.10), _m_edge,
-		Vector3(0.10, 0, tilt))                                          # 刃口高光：刀面不再是单调一片灰
-	_box(Vector3(0.008, 0.008, 0.31), p + Vector3(0, 0.052, -0.10), _m_dark,
-		Vector3(0.10, 0, tilt))                                          # 刀脊
-	_box(Vector3(0.016, 0.044, 0.07), p + Vector3(-0.012, 0.055, -0.285), _m_metal,
-		Vector3(0.10, 0, tilt - 0.55))                                   # 刀尖（斜切）
-	_box(Vector3(0.135, 0.026, 0.028), p + Vector3(0.015, -0.010, 0.010), _m_dark,
-		Vector3(0, 0, tilt))                                             # 护手
-	_box(Vector3(0.022, 0.040, 0.030), p + Vector3(-0.050, -0.006, 0.010), _m_metal,
-		Vector3(0, 0, tilt))                                             # 护手左端上翘
-	_box(Vector3(0.022, 0.040, 0.030), p + Vector3(0.080, -0.006, 0.010), _m_metal,
-		Vector3(0, 0, tilt))                                             # 护手右端上翘
-	_box(Vector3(0.036, 0.042, 0.125), p + Vector3(0.030, -0.022, 0.105), _m_grip,
-		Vector3(0, 0, tilt))                                             # 刀柄
-	_box(Vector3(0.040, 0.006, 0.014), p + Vector3(0.030, -0.022, 0.060), _m_dark,
-		Vector3(0, 0, tilt))                                             # 柄上一道缠纹
-	_box(Vector3(0.030, 0.050, 0.030), p + Vector3(0.040, -0.036, 0.180), _m_dark,
-		Vector3(0, 0, tilt))                                             # 柄尾
-	_right_arm(p + Vector3(0.02, -0.03, 0.24))
+	# 单刃楔形刀身：深炭黑主板 + 冷灰刃面 + 3 mm 亮刃口 + 2 mm 刀脊
+	_knife_fallback_part(Vector3(0.020, 0.058, 0.317), Vector3(0.270, -0.1195, -0.6035), _m_dark)
+	_knife_fallback_part(Vector3(0.004, 0.004, 0.317), Vector3(0.270, -0.1550, -0.6035), _m_edge)
+	_knife_fallback_part(Vector3(0.004, 0.004, 0.317), Vector3(0.270, -0.0840, -0.6035), _m_edge)
+	# 上下对称护手 + 顶部亮线 + 20 mm 套环
+	_knife_fallback_part(Vector3(0.166, 0.102, 0.030), Vector3(0.270, -0.1195, -0.4300), _m_dark)
+	_knife_fallback_part(Vector3(0.150, 0.005, 0.026), Vector3(0.270, -0.0660, -0.4300), _m_edge)
+	_knife_fallback_part(Vector3(0.060, 0.062, 0.020), Vector3(0.270, -0.1200, -0.4050), _m_metal)
+	# 八边形柄芯 + 中段掌托（方块兜底用叠层近似）
+	_knife_fallback_part(Vector3(0.056, 0.058, 0.120), Vector3(0.270, -0.1200, -0.3350), _m_dark)
+	_knife_fallback_part(Vector3(0.060, 0.062, 0.060), Vector3(0.270, -0.1200, -0.3350), _m_metal)
+	for zc in [-0.385, -0.363, -0.341, -0.319, -0.297]:
+		_knife_fallback_part(Vector3(0.062, 0.064, 0.006), Vector3(0.270, -0.1200, zc), _m_dark)
+	# 同轴外扩柄尾
+	_knife_fallback_part(Vector3(0.064, 0.066, 0.030), Vector3(0.270, -0.1200, -0.2600), _m_dark)
+	_right_arm(Vector3(0.275, -0.165, -0.20))
 
 
 func _build_rifle() -> void:

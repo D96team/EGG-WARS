@@ -367,13 +367,13 @@ func _shop_preview() -> void:
 		# ---- 10. 血条 ----
 		_update_hud()
 		var bar_w: float = _boss_bar.size.x
-		print("[T] Boss 血条 · 可见=%s · 宽度=%.0f / 596（应可见且按血量收缩）" % [
+		print("[T] Boss 血条 · 可见=%s · 宽度=%.0f / 580（应可见且按血量收缩）" % [
 			str(_boss_box.visible), bar_w])
-		ok = ok and _boss_box.visible and bar_w > 0.0 and bar_w <= 596.0
+		ok = ok and _boss_box.visible and bar_w > 0.0 and bar_w <= 580.0
 		boss.hp = boss.max_hp / 2
 		_update_hud()
-		print("[T] 半血血条 · 宽度=%.0f（应约 298）" % _boss_bar.size.x)
-		ok = ok and absf(_boss_bar.size.x - 298.0) < 12.0
+		print("[T] 半血血条 · 宽度=%.0f（应约 290）" % _boss_bar.size.x)
+		ok = ok and absf(_boss_bar.size.x - 290.0) < 12.0
 
 		# ---- 11. Boss 期间不刷鸡不刷蛋 ----
 		var n_egg: int = eggs.size()
@@ -957,12 +957,11 @@ func _recoil_probe() -> void:
 		var def: Dictionary = WeaponViewScript.DEFS[gun]
 		var cfg: Dictionary = def.get("recoil", {})
 		var amount: float = float(def.get("kick", 0.0))
-		var cap: float = float(cfg.get("recoil_max", 0.40))
-		player.recoil = 0.0
 		var interval: float = float(def.get("interval", 0.1))
-		var line := "[-PROBE] %-10s 间隔=%.3fs cap=%.2f 每枪画面角度(pitch+recoil+pulse)：" % [gun, interval, cap]
-		var hit_cap_at: int = -1
-		var pulse_after_cap: float = 0.0
+		var line := "[-PROBE] %-10s 间隔=%.3fs 每枪累积朝向(pitch+recoil+pulse，渲染钳在 %.3f)：" % [
+			gun, interval, player.VIEW_PITCH_MAX]
+		var always_grows: bool = true
+		var prev_recoil: float = 0.0
 		player.recoil = 0.0
 		player.recoil_pulse = 0.0
 		player.pitch = 0.0
@@ -973,17 +972,18 @@ func _recoil_probe() -> void:
 			var before_view: float = player.pitch + player.recoil + player.recoil_pulse
 			player.apply_recoil(amount, cfg)
 			var after_view: float = player.pitch + player.recoil + player.recoil_pulse
-			if hit_cap_at < 0 and absf(player.recoil - cap) < 0.00001:
-				hit_cap_at = i + 1
-				pulse_after_cap = after_view - before_view
+			if player.recoil <= prev_recoil:
+				always_grows = false
+			prev_recoil = player.recoil
 			if i < 4 or i in [14, 15, 29]:
 				line += "%.4f(+%.4f) " % [after_view, after_view - before_view]
 		print(line)
-		print("[-PROBE]   共 %d 发顶到上限 %.2f；顶死后单发画面抬升=%.5f rad（必须 >0）" % [
-			hit_cap_at, cap, pulse_after_cap])
+		print("[-PROBE]   30 发后累积=%.4f rad（无上限，持续增长=%s）" % [
+			player.recoil, str(always_grows)])
 
-	# 压枪抵扣：recoil 顶死后下压视角，必须能把累积值放掉，给后续射击腾空间
+	# 压枪抵扣：下压视角必须能把累积值放掉，给后续射击腾空间
 	player.recoil = 0.20
+	player.recoil_pulse = 0.0
 	player.pitch = 0.0
 	var view_before: float = player.pitch + player.recoil
 	player.apply_look_drop(0.08)
@@ -1602,7 +1602,7 @@ func _auto_tick(delta: float) -> void:
 		print("[AUTO] 枪身后坐随设置：scale=0 → punch=%.2f（应 0）" % weapon_view.punch)
 		player.recoil_scale = 1.0
 
-		# ---- 后坐力顶死后不能失效：每枪瞬时脉冲 + 压枪抵扣释放累积值
+		# ---- 连续射击后坐力持续累积、没有上限；瞬时脉冲与压枪抵扣照旧
 		var pc: Dictionary = WeaponViewScript.DEFS["pistol"]["recoil"]
 		var pamount: float = float(WeaponViewScript.DEFS["pistol"]["kick"])
 		player.recoil = 0.0
@@ -1610,21 +1610,22 @@ func _auto_tick(delta: float) -> void:
 		for i in 30:
 			player.recoil_pulse *= exp(-0.105 * player.pulse_rate)   # 模拟手枪射速间隔
 			player.apply_recoil(pamount, pc)
-		var capped: bool = absf(player.recoil - float(pc["recoil_max"])) < 0.00001
+		var accum: float = player.recoil
 		player.recoil_pulse *= exp(-0.105 * player.pulse_rate)   # 等这一枪的间隔
 		var pulse_before: float = player.recoil_pulse
 		player.apply_recoil(pamount, pc)
 		var pulse_lift: float = player.recoil_pulse - pulse_before
-		print("[AUTO] 后坐力顶死仍有效：累积到顶=%s 单发脉冲抬升=%.4f rad（应 >0）" % [
-			str(capped), pulse_lift])
+		var step: float = player.recoil - accum
+		print("[AUTO] 后坐力无上限：30 发累积=%.4f rad（旧上限 0.20，应超出）再发一枪 +%.4f rad，脉冲抬升=%.4f（都应 >0）" % [
+			accum, step, pulse_lift])
+		_check(accum > 0.20 and step > 0.0 and pulse_lift > 0.0, "后坐力上抬被截断")
 
 		var view0: float = player.pitch + player.recoil
 		player.apply_look_drop(0.08)
 		var view1: float = player.pitch + player.recoil
-		var freed: float = float(pc["recoil_max"]) - player.recoil
 		var freed_before: float = player.recoil
 		player.apply_recoil(pamount, pc)
-		print("[AUTO] 压枪释放后坐力：画面 %.3f→%.3f（应降 0.08）  recoil %.3f→%.3f（应回升）" % [
+		print("[AUTO] 压枪后可继续累积：画面 %.3f→%.3f（应降 0.08）  recoil %.3f→%.3f（应回升）" % [
 			view0, view1, freed_before, player.recoil])
 		player.recoil = 0.0
 		player.recoil_pulse = 0.0
@@ -1637,7 +1638,7 @@ func _auto_tick(delta: float) -> void:
 		var pitch_save: float = player.pitch
 		var yaw_save: float = player.yaw
 		player.alive = true                 # 前面的死亡测试可能把玩家打死了
-		player.pitch = 0.0                  # 之前的测试把 pitch 推到 90°，clamp 会吃掉后坐力差异
+		player.pitch = 0.0                  # 之前的测试可能把 pitch 推高，归零只比后坐力差异
 		player.yaw = 0.0
 		player.spread = 0.0                 # 关掉随机散布，只比后坐力造成的偏差
 		player.spread_extra = 0.0
@@ -1662,6 +1663,38 @@ func _auto_tick(delta: float) -> void:
 		_start_game()
 		print("[AUTO] 重开清后坐力：recoil=%.3f yaw=%.3f pulse=%.3f shake=%.3f（都应 0）" % [
 			player.recoil, player.recoil_yaw, player.recoil_pulse, player.shake_amp])
+
+		# ---- 累积不封顶，但画面朝向挡在 89° 内，不能翻过天顶
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		player.pitch = 0.0
+		player.recoil_scale = 1.0
+		var shark_cfg: Dictionary = WeaponViewScript.DEFS["shark_gun"]["recoil"]
+		for i in 60:
+			player.apply_recoil(0.055, shark_cfg)
+		var high_recoil: float = player.recoil
+		var raw_view: float = player.pitch + player.recoil + player.recoil_pulse
+		var raw_aim: float = player.pitch + (player.recoil + player.recoil_pulse) * player.aim_recoil_factor
+		var shown_view: float = minf(raw_view, player.VIEW_PITCH_MAX)
+		var shown_aim: float = maxf(player.PITCH_DOWN_LIMIT, minf(raw_aim, player.VIEW_PITCH_MAX))
+		print("[AUTO] 累积不封顶/画面不翻面：60 发 recoil=%.3f rad 原始朝向=%.3f 渲染朝向=%.3f（应 <=%.3f）" % [
+			high_recoil, raw_view, shown_view, player.VIEW_PITCH_MAX])
+		_check(high_recoil > 1.5 and shown_view > 1.0 and shown_aim > 1.0, "后坐力累积被截断")
+		_check(shown_view <= player.VIEW_PITCH_MAX + 0.00001 and shown_aim <= player.VIEW_PITCH_MAX + 0.00001,
+			"上抬翻过垂直")
+		# 顶到上限后压枪仍要等量抵扣累积值（画面在降回上限以下时随之下降）
+		var before_drop: float = player.recoil
+		player.apply_look_drop(0.1)
+		var after_drop: float = player.recoil
+		print("[AUTO] 顶到上限后压枪：recoil %.3f→%.3f（应降 0.10）" % [before_drop, after_drop])
+		_check(absf((before_drop - after_drop) - 0.1) < 0.001, "顶到上限后压枪无效")
+		# 手动抬头也不能翻过天顶
+		player.apply_look_drop(-10.0)
+		print("[AUTO] 手动抬头不翻面：pitch=%.3f rad（应 <=%.3f）" % [player.pitch, player.VIEW_PITCH_MAX])
+		_check(player.pitch <= player.VIEW_PITCH_MAX + 0.00001, "手动抬头翻过垂直")
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		player.pitch = 0.0
 
 		settings_menu.cfg["msaa"] = 0
 		settings_menu._reset_defaults()

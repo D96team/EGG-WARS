@@ -20,6 +20,8 @@ const VoxelDecoLib := preload("res://scripts/ui/voxel_deco.gd")
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 外部改 offset/size 后必须重画，否则卡片还停在旧尺寸
+	resized.connect(queue_redraw)
 
 
 func _draw() -> void:

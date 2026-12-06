@@ -140,24 +140,23 @@ func _build() -> void:
 	panel.anchor_top = 0.5
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.5
+	# 面板居中：锚点保证宽高比变化时不会偏左、底部按钮不会被裁掉。
+	# 高度故意给得比内容最小尺寸小：PanelContainer 不会被压到 min size 以下，
+	# 于是面板自动贴合成最高的那个页签（操作页），底部不再留一大块空白。
 	panel.offset_left = -425.0
-	panel.offset_top = -294.0
+	panel.offset_top = -200.0
 	panel.offset_right = 425.0
-	panel.offset_bottom = 294.0
+	panel.offset_bottom = 200.0
 	_root.add_child(panel)
 
-	# 面板四角铜金括号：与 panel 同锚点同尺寸，绘制在面板之上但不压内容
+	# 面板四角铜金括号：作为 panel 的子节点，PanelContainer 会把它铺满内容区，
+	# 于是面板被内容撑大 / 缩小时括号都跟着走。之前按固定 850×588 偏移画，
+	# 面板实际尺寸一变就错位。
 	var corners := HudPlateScript.new()
 	corners.corners_only = true
-	corners.anchor_left = 0.5
-	corners.anchor_top = 0.5
-	corners.anchor_right = 0.5
-	corners.anchor_bottom = 0.5
-	corners.offset_left = -425.0
-	corners.offset_top = -294.0
-	corners.offset_right = 425.0
-	corners.offset_bottom = 294.0
-	_root.add_child(corners)
+	corners.set_anchors_preset(Control.PRESET_FULL_RECT)
+	corners.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(corners)
 
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -199,7 +198,7 @@ func _build() -> void:
 	vb.add_child(hsep)
 
 	_tabs = TabContainer.new()
-	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tabs.size_flags_vertical = Control.SIZE_FILL
 	_tabs.add_theme_font_size_override("font_size", 21)
 	vb.add_child(_tabs)
 

@@ -82,6 +82,7 @@ const ITEM_CAGE := "cage"             # 鸡笼：骷髅摊 120 买，手持按 F
 const GUNS := ["pistol", "knife", "rifle", ITEM_SHARK_GUN]
 const BAG_STACK := {ITEM_EGG: 9, ITEM_FRIED: 9, ITEM_BOSS_EGG: 9, ITEM_PET_EGG: 9, ITEM_CAGE: 1}   # 蛋能叠，枪和鸡笼一格一件
 const SWITCH_CD := 0.2                # 切枪冷却：连续切刀不再刷新挥刀间隔（防止攻速叠加）
+const MELEE_DOT := 0.35               # 小刀命中扇形：cos(70°)，比原来的 ±56° 更宽
 
 ## ---- 鲨鱼鸡 Boss ----
 ## 击杀掉「鲨鱼鸡宝宝蛋」（升级材料），金币按这颗召唤蛋售价的一半返还。
@@ -195,7 +196,7 @@ var waiting_clear := false     # 第 3 天起：时间到了但场上没清空
 var hotbar: Control            # 屏幕下方五格物品栏
 var _hotbar_needs_sync := true
 var _boss_box: Control
-var _boss_bar: ColorRect
+var _boss_bar: HpBarScript
 var _boss_bar_bg: ColorRect
 var _lb_boss: Label
 
@@ -211,9 +212,15 @@ var _lb_ammo: Label
 var _lb_tip: Label
 var _lb_announce: Label
 var crosshair: Control                  # 动态准星（中心点 + 四条线，随散布开合）
+## 战斗 HUD 的总容器：菜单 / 结算 / 设置页打开时整组隐藏，
+## 否则 SCORE、血条、物品栏会透过遮罩叠在菜单文字上。
+var _hud_play: Control
 var _overlay: Control
 var _ov_title: Label
 var _ov_body: Label
+var _ov_body2: Label                   # 主菜单右栏（商店 · 操作）；结算页留空
+var _ov_head_l: Label                  # 主菜单左栏小标题
+var _ov_head_r: Label                  # 主菜单右栏小标题
 var _ov_hint: Label
 var _font: Font
 
@@ -577,123 +584,147 @@ func _setup_hud() -> void:
 	add_child(hud)
 	_font = _pick_ui_font()
 
+	# 战斗 HUD 全部挂进 _hud_play：菜单 / 结算 / 设置页打开时整组隐藏。
+	# 之前它们直接挂在 hud 上，遮罩只压得住 3D 场景，压不住同层的 HUD，
+	# 于是 SCORE / DAY / 血条 / 物品栏会透出来叠在菜单文字上。
+	_hud_play = Control.new()
+	_hud_play.name = "HudPlay"
+	_hud_play.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hud_play.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(_hud_play)
+
 	# ---- 二轮美化：四角卡片 + 体素小图标 ----
 	# 底板/图标都是独立 Control，且先于 Label 加入 => 绘制在文字之下；
 	# 绝不改 _lb_score / _lb_coins / _lb_bag / _pop_pool 的坐标、锚点、父节点，
 	# 加分飘字链（_pop_row_x / _score_pop / _layout_pop_row）保持原样。
 	_card_score = HudPlateScript.new()
-	_place(_card_score, Vector2.ZERO, 16.0, 8.0, 330.0, 82.0)   # 只盖 SCORE/COINS；_lb_bag 长文本留在外面
-	hud.add_child(_card_score)
+	_place(_card_score, Vector2.ZERO, 16.0, 8.0, 330.0, 90.0)   # 高度由 _update_hud 按有无手持提示伸缩
+	_hud_play.add_child(_card_score)
 
 	_card_right = HudPlateScript.new()
 	_place(_card_right, Vector2(1, 0), -292.0, 8.0, -8.0, 158.0) # 包住 DAY / INFO / HATCH
-	hud.add_child(_card_right)
+	_hud_play.add_child(_card_right)
 
+	# 血条卡片右缘必须留在物品栏左缘（1280 宽下 = 640 - 180 = 460）左边，
+	# 否则第一格会压住 HEALTH 文字和盾牌图标。450 宽刚好留 10 px 缝。
 	_card_hp = HudPlateScript.new()
-	_place(_card_hp, Vector2(0, 1), 16.0, -66.0, 516.0, -10.0)   # 包住血条 + HEALTH 文字
-	hud.add_child(_card_hp)
+	_place(_card_hp, Vector2(0, 1), 16.0, -66.0, 450.0, -10.0)   # 包住血条 + HEALTH 文字
+	_hud_play.add_child(_card_hp)
 
 	_card_ammo = HudPlateScript.new()
 	_place(_card_ammo, Vector2(1, 1), -258.0, -68.0, -8.0, -4.0)
-	hud.add_child(_card_ammo)
+	_hud_play.add_child(_card_ammo)
 
 	# 图标放在文字右侧留白区，不挤占文字本体
 	_ico_score = _mk_icon(&"egg", 306.0, 34.0, 0.85)
-	hud.add_child(_ico_score)
+	_hud_play.add_child(_ico_score)
 	_ico_coin = _mk_icon(&"coin", 272.0, 66.0, 0.75)
-	hud.add_child(_ico_coin)
+	_hud_play.add_child(_ico_coin)
 	_ico_day = _mk_icon(&"sun", 0.0, 0.0, 0.80)
 	_place(_ico_day, Vector2(1, 0), -160.0, 30.0, -136.0, 54.0)
-	hud.add_child(_ico_day)
+	_hud_play.add_child(_ico_day)
 	_ico_hp = _mk_icon(&"shield", 0.0, 0.0, 0.85)
-	_place(_ico_hp, Vector2(0, 1), 468.0, -46.0, 492.0, -22.0)
-	hud.add_child(_ico_hp)
+	_place(_ico_hp, Vector2(0, 1), 420.0, -46.0, 444.0, -22.0)
+	_hud_play.add_child(_ico_hp)
 	_ico_ammo = _mk_icon(&"bullet", 0.0, 0.0, 0.85)
-	_place(_ico_ammo, Vector2(1, 1), -52.0, -44.0, -28.0, -20.0)
-	hud.add_child(_ico_ammo)
+	_place(_ico_ammo, Vector2(1, 1), -48.0, -44.0, -24.0, -20.0)
+	_hud_play.add_child(_ico_ammo)
 
 	_lb_score = _mk_label("SCORE 0", Vector2(28, 20), 28)
 	_lb_score.modulate = Color(1.0, 0.97, 0.90)
-	hud.add_child(_lb_score)
+	_hud_play.add_child(_lb_score)
 
 	# 金币：和 SCORE 分开的一行，颜色是铜金色，一眼能分清「成绩」和「能花的钱」
 	_lb_coins = _mk_label("COINS 0", Vector2(28, 52), 22)
 	_lb_coins.modulate = Color(1.0, 0.78, 0.28)
-	hud.add_child(_lb_coins)
+	_hud_play.add_child(_lb_coins)
 
-	# 背包：只在身上有 Boss 蛋时出现
+	# 背包：只在身上有 Boss 蛋时出现。底板在 _update_hud 里跟着伸缩，不再裸字压在场景上
 	_lb_bag = _mk_label("", Vector2(28, 82), 19)
 	_lb_bag.modulate = Color(1.0, 0.74, 0.46)
 	_lb_bag.visible = false
-	hud.add_child(_lb_bag)
+	_hud_play.add_child(_lb_bag)
 
 	# 加分小字：挂在 SCORE 右边，一排排开。固定 8 个复用，不反复建节点。
 	for i in POP_MAX:
 		var plb := _mk_label("", Vector2.ZERO, POP_SIZE)
 		plb.visible = false
-		hud.add_child(plb)
+		_hud_play.add_child(plb)
 		_pop_pool.append(plb)
 
 	_lb_day = _mk_label("DAY 1", Vector2.ZERO, 26)
 	_lb_day.modulate = Color(0.96, 0.82, 0.38)
-	hud.add_child(_lb_day)
+	_hud_play.add_child(_lb_day)
 	_place(_lb_day, Vector2(1, 0), -250.0, 16.0, 0.0, 76.0)
 
 	_lb_info = _mk_label("", Vector2.ZERO, 17)
 	_lb_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_lb_info.modulate = Color(1, 1, 1, 0.9)
-	hud.add_child(_lb_info)
+	_hud_play.add_child(_lb_info)
 	_place(_lb_info, Vector2(1, 0), -280.0, 58.0, -28.0, 118.0)
 
 	var hp_bg := ColorRect.new()
 	hp_bg.color = Color(0, 0, 0, 0.45)
 	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(hp_bg)
+	_hud_play.add_child(hp_bg)
 	_place(hp_bg, Vector2(0, 1), 28.0, -52.0, 296.0, -30.0)
 
 	_hp_bar = HpBarScript.new()
 	_hp_bar.color = Color(0.35, 0.85, 0.35)
 	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(_hp_bar)
+	_hud_play.add_child(_hp_bar)
 	_place(_hp_bar, Vector2(0, 1), 30.0, -50.0, 294.0, -32.0)
 
-	_lb_hp = _mk_label("HEALTH 100", Vector2.ZERO, 22)
+	# 20 号字：三位数血量（HEALTH 100 ≈ 113 px）也不会顶到右边的盾牌图标
+	_lb_hp = _mk_label("HEALTH 100", Vector2.ZERO, 20)
 	_lb_hp.modulate = Color(0.66, 0.96, 0.66)
-	hud.add_child(_lb_hp)
-	_place(_lb_hp, Vector2(0, 1), 306.0, -56.0, 506.0, -16.0)
+	_hud_play.add_child(_lb_hp)
+	_place(_lb_hp, Vector2(0, 1), 300.0, -55.0, 418.0, -17.0)
 
+	# 右边界留出子弹图标的位置：之前右对齐到屏幕边缘（0），会和图标叠在一起
 	_lb_ammo = _mk_label("AMMO 12 / ∞", Vector2.ZERO, 24)
+	_lb_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_lb_ammo.modulate = Color(0.78, 0.88, 1.0)
-	hud.add_child(_lb_ammo)
-	_place(_lb_ammo, Vector2(1, 1), -234.0, -52.0, 0.0, -8.0)
+	_hud_play.add_child(_lb_ammo)
+	_place(_lb_ammo, Vector2(1, 1), -234.0, -52.0, -58.0, -8.0)
 
 	# 五格物品栏：屏幕下方正中，枪 / 蛋 / 鸡笼混装（状态由 _hotbar_sync 每帧喂进来）
 	hotbar = HotbarScript.new()
 	hotbar.name = "Hotbar"
-	hud.add_child(hotbar)
+	_hud_play.add_child(hotbar)
 	hotbar.setup(_font)
 
 	# ---- Boss 血条：屏幕正下方，平时整组隐藏 ----
 	_boss_box = Control.new()
 	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_box.visible = false
-	hud.add_child(_boss_box)
+	_hud_play.add_child(_boss_box)
+
+	# 先加底板，再加文字和血条 => 绘制顺序在下层
+	var boss_card := HudPlateScript.new()
+	boss_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_card.size = Vector2(600, 52)
+	_boss_box.add_child(boss_card)
 
 	_lb_boss = _mk_label("鲨鱼鸡 BOSS", Vector2(0, 0), 21)
+	_lb_boss.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lb_boss.size = Vector2(600, 26)
 	_lb_boss.modulate = Color(1.0, 0.55, 0.42)
 	_boss_box.add_child(_lb_boss)
 
 	_boss_bar_bg = ColorRect.new()
 	_boss_bar_bg.color = Color(0, 0, 0, 0.55)
-	_boss_bar_bg.position = Vector2(0, 28)
-	_boss_bar_bg.size = Vector2(600, 24)
+	_boss_bar_bg.position = Vector2(10, 28)
+	_boss_bar_bg.size = Vector2(580, 16)
 	_boss_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_box.add_child(_boss_bar_bg)
 
-	_boss_bar = ColorRect.new()
+	# 和玩家血条同一套分段自绘（8 段 + 铜金卡扣 + 低血闪烁），不再是一块裸 ColorRect
+	_boss_bar = HpBarScript.new()
+	_boss_bar.full_w = 580.0
 	_boss_bar.color = Color(0.86, 0.22, 0.20)
-	_boss_bar.position = Vector2(2, 30)
-	_boss_bar.size = Vector2(596, 20)
+	_boss_bar.position = Vector2(10, 28)
+	_boss_bar.size = Vector2(580, 16)
 	_boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_box.add_child(_boss_bar)
 
@@ -705,12 +736,12 @@ func _setup_hud() -> void:
 	_boss_box.offset_bottom = -84
 
 	crosshair = CrosshairScript.new()
-	hud.add_child(crosshair)
+	_hud_play.add_child(crosshair)
 
 	_lb_tip = _mk_label("", Vector2.ZERO, 22)
 	_lb_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lb_tip.modulate = Color(1.0, 0.92, 0.45)
-	hud.add_child(_lb_tip)
+	_hud_play.add_child(_lb_tip)
 	_place(_lb_tip, Vector2(0.5, 0), -640.0, 470.0, 640.0, 510.0)
 
 	# 击中反馈画在 HUD 之上（飘字是 5、设置页是 120，这里 6）
@@ -723,14 +754,14 @@ func _setup_hud() -> void:
 	_lb_announce = _mk_label("", Vector2.ZERO, 64)
 	_lb_announce.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lb_announce.modulate = Color(1, 1, 1, 0)
-	hud.add_child(_lb_announce)
+	_hud_play.add_child(_lb_announce)
 	_place(_lb_announce, Vector2(0.5, 0), -640.0, 210.0, 640.0, 300.0)
 
 	# 哪个窝快孵化：常驻小字，比右上的关卡信息低一行
 	_lb_hatch = _mk_label("", Vector2.ZERO, 17)
 	_lb_hatch.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_lb_hatch.modulate = Color(1.0, 0.84, 0.48)
-	hud.add_child(_lb_hatch)
+	_hud_play.add_child(_lb_hatch)
 	_place(_lb_hatch, Vector2(1, 0), -280.0, 122.0, -28.0, 146.0)
 
 	# 受伤红闪：全屏 canvas shader，只在边缘发红，受击方向那一侧更亮
@@ -753,7 +784,7 @@ void fragment() {
 	_hurt_mat.shader = hsh
 	_hurt_flash.material = _hurt_mat
 	_hurt_flash.visible = false
-	hud.add_child(_hurt_flash)
+	_hud_play.add_child(_hurt_flash)
 
 	_overlay = Control.new()
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -776,34 +807,75 @@ void fragment() {
 	ovc.offset_bottom = -24.0
 	_overlay.add_child(ovc)
 
+	# 标题卡要整个包住 72 号标题字：之前只到 232，字的下半截露在卡外
 	var ov_card := HudPlateScript.new()
-	_place(ov_card, Vector2(0.5, 0), -340.0, 150.0, 340.0, 232.0)
+	_place(ov_card, Vector2(0.5, 0), -340.0, 132.0, 340.0, 242.0)
 	_overlay.add_child(ov_card)
 
 	var ov_sub := _mk_label("体素竞技场 · 抢蛋 / 烤蛋 / 守窝", Vector2.ZERO, 18)
 	ov_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ov_sub.modulate = Color(1.0, 0.84, 0.42, 0.92)
 	_overlay.add_child(ov_sub)
-	_place(ov_sub, Vector2(0.5, 0), -460.0, 118.0, 460.0, 150.0)
+	_place(ov_sub, Vector2(0.5, 0), -460.0, 96.0, 460.0, 128.0)
 
 	_ov_title = _mk_label("EGG WARS", Vector2.ZERO, 72)
 	_ov_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ov_title.modulate = Color(1.0, 0.85, 0.35)
 	_overlay.add_child(_ov_title)
-	_place(_ov_title, Vector2(0.5, 0), -640.0, 160.0, 640.0, 260.0)
+	_place(_ov_title, Vector2(0.5, 0), -640.0, 138.0, 640.0, 240.0)
 
-	# 说明文字从 8 行涨到 12 行（商店那两行 + 操作那行），高度要跟上，不然会压到「点击开始」
-	_ov_body = _mk_label("", Vector2.ZERO, 18)
-	_ov_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# 说明文字 12 行塞进单栏会顶到「点击开始」上。拆成左右两栏 + 自动换行，
+	# 每栏只 7 行，底部留足余量。
+	_ov_head_l = _mk_label("玩 法", Vector2.ZERO, 19)
+	_ov_head_l.modulate = Color(1.0, 0.84, 0.42)
+	_overlay.add_child(_ov_head_l)
+	_ov_head_r = _mk_label("商店 · 操作", Vector2.ZERO, 19)
+	_ov_head_r.modulate = Color(1.0, 0.84, 0.42)
+	_overlay.add_child(_ov_head_r)
+
+	_ov_body = _mk_label("", Vector2.ZERO, 16)
 	_ov_body.modulate = Color(0.96, 0.97, 1.0)
 	_overlay.add_child(_ov_body)
-	_place(_ov_body, Vector2(0.5, 0), -380.0, 236.0, 380.0, 616.0)
+	_ov_body2 = _mk_label("", Vector2.ZERO, 16)
+	_ov_body2.modulate = Color(0.96, 0.97, 1.0)
+	_overlay.add_child(_ov_body2)
 
 	_ov_hint = _mk_label("点击开始", Vector2.ZERO, 28)
 	_ov_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ov_hint.modulate = Color(0.65, 0.95, 0.65)
 	_overlay.add_child(_ov_hint)
 	_place(_ov_hint, Vector2(0.5, 1), -640.0, -92.0, 640.0, -42.0)
+
+
+## 菜单正文版式：two_col=true 是主菜单（左右两栏 + 小标题），
+## false 是结算页（单栏居中、整行不换行）。
+func _ov_layout(two_col: bool) -> void:
+	_ov_head_l.visible = two_col
+	_ov_head_r.visible = two_col
+	_ov_body2.visible = two_col
+	if two_col:
+		# 栏宽 520 + 16 号字：最长的两行也只折成两行，左栏约 10 行，
+		# 底部留在 600 以内，不会顶到底部的「点击开始」
+		_ov_head_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_place(_ov_head_l, Vector2(0.5, 0), -540.0, 254.0, -20.0, 282.0)
+		_ov_head_r.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_place(_ov_head_r, Vector2(0.5, 0), 20.0, 254.0, 540.0, 282.0)
+		_ov_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_ov_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_place(_ov_body, Vector2(0.5, 0), -540.0, 286.0, -20.0, 604.0)
+		_ov_body2.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_ov_body2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_place(_ov_body2, Vector2(0.5, 0), 20.0, 286.0, 540.0, 604.0)
+	else:
+		_ov_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_ov_body.autowrap_mode = TextServer.AUTOWRAP_OFF
+		_place(_ov_body, Vector2(0.5, 0), -380.0, 270.0, 380.0, 596.0)
+
+
+## 战斗 HUD 整组显隐：菜单 / 结算 / 设置页打开时关掉，避免透叠。
+func _set_hud_play_visible(on: bool) -> void:
+	if _hud_play != null:
+		_hud_play.visible = on
 
 
 ## 用「锚点 + 相对该锚点的矩形」定位 HUD 控件。
@@ -868,8 +940,11 @@ func _show_menu() -> void:
 	mode = "menu"
 	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_overlay.visible = true
+	_set_hud_play_visible(false)
+	_ov_layout(true)
 	_ov_title.text = "EGG WARS"
-	_ov_body.text = "八间石室，每间四个鸡窝。蛋 3–8 秒孵化，趁早打碎，或按 F 收进物品栏。\n生蛋拿去烤炉按 F 出煎蛋：+30 HP；栏满就码在锅旁木桌上（最多 9 个）。\n石门 1 积分，开了常开；第三关起必须清场才能进入下一天。\n\n广场西墙 · 骷髅摊：平底锅 50 · Boss 蛋 150 · 鸡笼 120\nBoss 蛋按 E 放地上，3 分钟破壳；用枪打它加速（步枪 -5 秒 / 手枪 -3 秒）\n鸡笼手持按 F 丢出，倒扣住一只鸡（无限时）；走近按 F 收回\n打死召唤的鲨鱼鸡：掉 75 金币；每种 Boss 首杀再掉 1 颗宝宝蛋\n\n基因提取站（1 宝宝蛋）：孵宠物 / 换药剂（生命 +10%、伤害 +7%、移速 +8%）\n装备兑换站（1 宝宝蛋）：换鲨鱼榴弹（弹跳小鲨鱼，咬住鸡咀嚼 3 秒）\n\nWASD 移动 · 左键射击 · Shift 冲刺 · 空格跳 · R 换弹 · M 静音\n1–5 / 滚轮 切物品栏 · F 买货 / 兑换 / 煎蛋 / 开门 / 收蛋 / 丢收鸡笼\n只有手持那格能用 · E 吃 / 放 Boss 蛋 · Q 丢掉手上这件"
+	_ov_body.text = "八间石室，每间四个鸡窝。蛋 3–8 秒孵化，趁早打碎，或按 F 收进物品栏。\n生蛋拿去烤炉按 F 出煎蛋：+30 HP；栏满就码在锅旁木桌上（最多 9 个）。\n石门 1 积分，开了常开；第三关起必须清场才能进入下一天。\n\n广场西墙 · 骷髅摊：平底锅 50 · Boss 蛋 150 · 鸡笼 120\nBoss 蛋按 E 放地上，3 分钟破壳；用枪打它加速（步枪 -5 秒 / 手枪 -3 秒）\n鸡笼手持按 F 丢出，倒扣住一只鸡（无限时）；走近按 F 收回\n打死召唤的鲨鱼鸡：掉 75 金币；每种 Boss 首杀再掉 1 颗宝宝蛋"
+	_ov_body2.text = "基因提取站（1 宝宝蛋）：孵宠物 / 换药剂（生命 +10%、伤害 +7%、移速 +8%）\n装备兑换站（1 宝宝蛋）：换鲨鱼榴弹（弹跳小鲨鱼，咬住鸡咀嚼 3 秒）\n\nWASD 移动 · 左键射击 · Shift 冲刺 · 空格跳 · R 换弹 · M 静音 · Esc 设置\n1–5 / 滚轮 切物品栏 · F 买货 / 兑换 / 煎蛋 / 开门 / 收蛋 / 丢收鸡笼\n只有手持那格能用 · E 吃 / 放 Boss 蛋 · Q 丢掉手上这件"
 	_ov_hint.text = "点击开始"
 
 
@@ -926,6 +1001,7 @@ func _start_game() -> void:
 	player.pitch = 0.0
 	player.reset_view_state()    # 竖直 recoil 不回正：死在连射里不清会让新局开局视角歪掉
 	_overlay.visible = false
+	_set_hud_play_visible(true)
 	_capture_mouse()
 	_announce("DAY 1", "本关 %d 颗蛋" % quota)
 
@@ -938,9 +1014,12 @@ func _on_player_died() -> void:
 	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	audio.play("cry", 0.95)
 	_overlay.visible = true
+	_set_hud_play_visible(false)
+	_ov_layout(false)
 	_ov_title.text = "GAME OVER"
 	_ov_body.text = "坚守到第 %d 关\n\n得分  %d\n打碎鸡蛋  %d\n击杀鸡  %d\n存活  %.1f 秒" % [
 		day, score, egg_kills, kills, survived]
+	_ov_body2.text = ""
 	_ov_hint.text = "按 R 重开"
 
 
@@ -951,10 +1030,19 @@ func _open_settings() -> void:
 	settings_menu.open()
 	get_tree().paused = true
 	_set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	# 设置页有自己的遮罩，但压不住同层的 HUD；整组藏掉，面板才干净
+	_set_hud_play_visible(false)
+	if _overlay != null:
+		_overlay.visible = false
 
 
 func _on_settings_closed() -> void:
 	get_tree().paused = false
+	# 回到战斗就恢复 HUD；死在结算页时只把结算页放回来
+	if mode == "playing":
+		_set_hud_play_visible(true)
+	elif mode == "dead" and _overlay != null:
+		_overlay.visible = true
 	if mode == "playing" and not mouse_paused:
 		_set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	else:
@@ -2896,7 +2984,7 @@ func _melee_swing(w: Dictionary) -> void:
 		var d: float = to.length()
 		if d > reach:
 			continue
-		if dir.dot(to / maxf(d, 0.001)) < 0.55:      # 大约 ±56° 的扇形
+		if dir.dot(to / maxf(d, 0.001)) < MELEE_DOT:  # 大约 ±70° 的扇形
 			continue
 		if d < best_d:
 			best_d = d
@@ -2909,7 +2997,7 @@ func _melee_swing(w: Dictionary) -> void:
 		var d3: float = to3.length() - 0.9 * sh.scale.x      # 减去半个身位，贴脸才砍得到
 		if d3 > reach:
 			continue
-		if dir.dot(to3 / maxf(to3.length(), 0.001)) < 0.55:
+		if dir.dot(to3 / maxf(to3.length(), 0.001)) < MELEE_DOT:
 			continue
 		var cand_d: float = to3.length()
 		if cand_d < best_d:
@@ -2925,7 +3013,7 @@ func _melee_swing(w: Dictionary) -> void:
 	for e in eggs:
 		var to2: Vector3 = e.position + Vector3(0, 0.22, 0) - from
 		var d2: float = to2.length()
-		if d2 <= reach and dir.dot(to2 / maxf(d2, 0.001)) > 0.55:
+		if d2 <= reach and dir.dot(to2 / maxf(d2, 0.001)) > MELEE_DOT:
 			_egg_hit(e)
 			return
 
@@ -3270,6 +3358,11 @@ func _update_hud() -> void:
 	var held_egg: int = _bag_count(held) if (held == ITEM_BOSS_EGG or held == ITEM_PET_EGG \
 		or held == ITEM_EGG or held == ITEM_FRIED) else 0
 	_lb_bag.visible = held_egg > 0 or held == ITEM_CAGE
+	# 左上卡片跟着伸缩：没有手持提示时收成两行，有提示时把那一行也包进底板
+	if _card_score != null:
+		var want_bottom: float = 118.0 if _lb_bag.visible else 90.0
+		if not is_equal_approx(_card_score.offset_bottom, want_bottom):
+			_card_score.offset_bottom = want_bottom
 	if held == ITEM_CAGE:
 		_lb_bag.text = "［F］鸡笼 · 丢出去扣住鸡 · ［Q］丢掉"
 	elif held_egg > 0:
@@ -3319,7 +3412,7 @@ func _update_hud() -> void:
 	else:
 		_boss_box.visible = true
 		var br: float = clampf(float(b.hp) / float(maxi(b.max_hp, 1)), 0.0, 1.0)
-		_boss_bar.size.x = 596.0 * br
+		_boss_bar.size.x = 580.0 * br
 		_boss_bar.color = Color(0.86, 0.22, 0.20).lerp(Color(1.0, 0.46, 0.14), 1.0 - br)
 		_lb_boss.text = "鲨鱼鸡 BOSS    %d / %d" % [b.hp, b.max_hp]
 	_update_cage_hint()
