@@ -51,6 +51,7 @@ var hp := 25
 var max_hp := 25
 var speed := 2.64              # 2.2 × 1.2：全体鸡移速上调 20%（难度）
 var elite := false
+var _dash_visual_on := false
 var smart := false             # 开智鸡：靠近时会冲刺 + S 形走位
 var caged := false             # 被鸡笼扣住：停 AI、不追不啄，但还能被打死
 var tier := 0
@@ -96,6 +97,8 @@ static func ensure_assets() -> void:
 		Color("#fdfaf0"), [Color("#f2ebd9"), Color("#ffffff"), Color("#e6ddc8")], Color("#d9d0ba"))
 	_mat_feather = Art.mat(feather_tex)
 	_mat_head = Art.mat(head_tex)
+	Art.organic(_mat_feather)
+	Art.organic(_mat_head)
 	_mat_comb = Art.mat(null, Color("#cf3b2f"))
 	_mat_beak = Art.mat(null, Color("#e89a34"))
 	_mat_eye = Art.mat(null, Color("#191919"))
@@ -211,6 +214,10 @@ func setup(p_world: Node3D, p_player: Node3D, is_elite: bool = false, p_mini: bo
 
 	if elite:
 		paint_elite()
+		var crest := MeshInstance3D.new()
+		crest.mesh = Art.box_mesh(Vector3(0.10, 0.10, 0.10), Art.metal(null, Color("#d3ab62")))
+		crest.position = Vector3(0, 0.4, 0)
+		head_group.add_child(crest)
 	if mini:
 		scale = Vector3.ONE * mini_scale
 		_add_mini_glow()
@@ -402,6 +409,18 @@ func physics_tick(delta: float, eating_speed_zero: bool = false) -> void:
 			var side := Vector3(-dir.z, 0.0, dir.x)
 			dir = (dir + side * sin(_weave) * SMART_WEAVE_AMP).normalized()
 
+	if smart and _dashing != _dash_visual_on:
+		_dash_visual_on = _dashing
+		if _mats.is_empty():
+			var feather: StandardMaterial3D = body.material_override.duplicate()
+			var head: StandardMaterial3D = head_group.get_child(0).material_override.duplicate()
+			body.material_override = feather
+			head_group.get_child(0).material_override = head
+			_mats = [feather, head]
+		for material in _mats:
+			material.rim_enabled = _dashing
+			material.rim = 0.55
+			material.rim_tint = 0.0
 	var moving := false
 	var want_move: bool = not eating_speed_zero \
 		and not (eat_target == null and d < 1.10 * sc) \

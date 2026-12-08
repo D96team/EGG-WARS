@@ -2,6 +2,7 @@ extends "res://scripts/main.gd"
 ## 自动验收和采景共用正式游戏逻辑。
 
 var _yaw_before := 0.0
+var knife_mode := false            # 小刀自测/采景：只要 demo_mode 的锁天锁关，不要它的运镜脚本
 var _test_lock_prev := false     # 自动测试注入鼠标位移前存一份 test_lock，测完还原
 var _pitch_before := 0.0
 var auto_t := 0.0
@@ -27,6 +28,17 @@ func _ready() -> void:
 		settings_menu.process_mode = Node.PROCESS_MODE_DISABLED
 	if "--ui" in argv:
 		call_deferred("_ui_preview")
+	if "--hud-rect" in argv:
+		call_deferred("_hud_rect_preview")
+	if "--recoil-probe" in argv:
+		call_deferred("_recoil_probe")
+	if "--ui-tab" in argv:
+		# 采景用：--ui-tab N 打开设置页并切到第 N 个页签（0=手感 1=操作 2=音频 3=画面）
+		var ti: int = 0
+		var idx: int = argv.find("--ui-tab")
+		if idx >= 0 and idx + 1 < argv.size():
+			ti = int(argv[idx + 1])
+		call_deferred("_ui_tab_preview", ti)
 	if "--xray" in argv:
 		call_deferred("_xray_preview")
 	if "--hitfx-mark" in argv:
@@ -41,6 +53,16 @@ func _ready() -> void:
 		auto_test = true
 		demo_mode = true
 		call_deferred("_hitfx_preview", "slash")
+	if "--knife-check" in argv:
+		auto_test = true
+		demo_mode = true
+		knife_mode = true
+		call_deferred("_knife_check")
+	if "--knife-swing" in argv:
+		auto_test = true
+		demo_mode = true
+		knife_mode = true
+		call_deferred("_knife_swing_capture")
 	if "--night" in argv:
 		call_deferred("_night_preview")
 	if "--shop" in argv:
@@ -52,7 +74,7 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if auto_test:
+	if auto_test and not knife_mode:
 		_auto_tick(delta)
 	super(delta)
 
@@ -356,13 +378,13 @@ func _shop_preview() -> void:
 		# ---- 10. 血条 ----
 		_update_hud()
 		var bar_w: float = _boss_bar.size.x
-		print("[T] Boss 血条 · 可见=%s · 宽度=%.0f / 596（应可见且按血量收缩）" % [
+		print("[T] Boss 血条 · 可见=%s · 宽度=%.0f / 580（应可见且按血量收缩）" % [
 			str(_boss_box.visible), bar_w])
-		ok = ok and _boss_box.visible and bar_w > 0.0 and bar_w <= 596.0
+		ok = ok and _boss_box.visible and bar_w > 0.0 and bar_w <= 580.0
 		boss.hp = boss.max_hp / 2
 		_update_hud()
-		print("[T] 半血血条 · 宽度=%.0f（应约 298）" % _boss_bar.size.x)
-		ok = ok and absf(_boss_bar.size.x - 298.0) < 12.0
+		print("[T] 半血血条 · 宽度=%.0f（应约 290）" % _boss_bar.size.x)
+		ok = ok and absf(_boss_bar.size.x - 290.0) < 12.0
 
 		# ---- 11. Boss 期间不刷鸡不刷蛋 ----
 		var n_egg: int = eggs.size()
@@ -787,9 +809,9 @@ func _hitfx_preview(mode: String) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_clear_all()
-	# 精确等 12 帧再触发：录屏慢的时候 create_timer 会跨十几帧，帧号不可复现。
+	# 精确等 20 帧再触发：刀光要到劈砍段（约 96 ms 后）才出，12 帧太早。
 	# 留足余量，基线帧（3-12）和触发帧（16+）之间不会串。
-	for i in 12:
+	for i in 20:
 		await get_tree().process_frame
 	if mode == "mark":
 		hit_fx.marker(false, false)          # 白色斜线（普通命中）
@@ -809,6 +831,226 @@ func _hitfx_preview(mode: String) -> void:
 		print("[HITFX] slash t=%.2f size=%s" % [hit_fx.slash_t, hit_fx.size])
 
 
+
+
+var _k_strike := -1
+var _k_hit := -1
+
+
+## --knife-check：headless 断言。姿态收势 / 信号时机 / 拖尾样本数 / 刀光留在世界空间 / 命中帧结算。
+func _knife_check() -> void:
+	_start_game()
+	for i in 4:
+		await get_tree().process_frame
+	_clear_all()
+	var fails := PackedStringArray()
+	var wv = weapon_view
+	if wv == null:
+		print("[KNIFE] ===== weapon_view 为空")
+		get_tree().quit(1)
+		return
+	wv.show_weapon("knife")
+	await get_tree().process_frame
+	wv.swing_strike.connect(func(k: int) -> void: _k_strike = k)
+	wv.swing_hit.connect(func(k: int) -> void: _k_hit = k)
+
+	var surfaces := 0
+	var triangles := 0
+	var visible_meshes: Array[Node] = wv.model_root.find_children("*", "MeshInstance3D", true, false)
+
+	for node in visible_meshes:
+		var mesh: Mesh = node.mesh
+		if mesh == null:
+			continue
+		surfaces += mesh.get_surface_count()
+		for surface in mesh.get_surface_count():
+			var arrays := mesh.surface_get_arrays(surface)
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			triangles += indices.size() / 3
+	print("[KNIFE] 武器+手套+手臂：%d 三角面 / %d surfaces（旧版 8）" % [triangles, surfaces])
+	if surfaces > 9 or triangles > 500:
+		fails.append("第一人称模型超出三角面/draw call预算")
+
+	# 正握构图与肤色不能随美术调参退回深色托刀。
+	var idle_transform: Transform3D = wv.idle_xform()
+	var document: Dictionary = wv.motion_document()
+	var idle_frame: Dictionary = document["clips"]["idle"]["frames"][0]
+	if not idle_transform.basis.is_equal_approx(wv.design_basis(Vector3(idle_frame["angles_deg"][0],idle_frame["angles_deg"][1],idle_frame["angles_deg"][2]))):
+		fails.append("待机未使用用户导出的欧拉角")
+	if wv.arm_root.visible:
+		fails.append("v5 一体手臂仍叠加旧 IK 手臂")
+	var hand: MeshInstance3D = wv.model_root.get_node_or_null("KnifeHand")
+	if hand == null or hand.material_override != wv._knife_skin():
+		fails.append("小刀裸手未使用原肤色材质")
+
+	# Authored attack endpoints can differ from idle (notably the thrust's start roll).
+	# Completion must display the separate idle clip instead of a stale attack end.
+	for kind in 3:
+		wv.slash_kind=kind;wv.swing=1.0;wv._process(0.0)
+		var actual: Transform3D=wv.arm_motion.transform*wv.wrist.transform*wv.holder.transform
+		var expected:=idle_transform
+		expected.basis=expected.basis*Basis.from_scale(Vector3.ONE*wv.KNIFE_SCALE)
+		if not actual.is_equal_approx(expected):fails.append("kind %d：攻击结束未显示用户待机"%kind)
+
+	# 2) 每招按 60fps 推完整刀：信号时机 + 拖尾样本数
+	for kind in 3:
+		wv.slash_kind = (kind + 2) % 3          # melee_swing 会 +1
+		_k_strike = -1
+		_k_hit = -1
+		wv.melee_swing()
+		if wv.slash_kind != kind:
+			fails.append("招式循环错位：期望 %d 实得 %d" % [kind, wv.slash_kind])
+		var peak := 0
+		var frames := 0
+		while wv.swing < 1.0 and frames < 200:
+			wv._process(1.0 / 60.0)
+			peak = maxi(peak, wv._t_count)
+			frames += 1
+		if _k_strike != kind:
+			fails.append("kind %d：没收到 swing_strike" % kind)
+		if _k_hit != kind:
+			fails.append("kind %d：没收到 swing_hit" % kind)
+		if peak < 8 or peak > wv.TRAIL_CAP:
+			fails.append("kind %d：拖尾样本数 %d 不在 [8, %d]" % [kind, peak, wv.TRAIL_CAP])
+		print("[KNIFE] kind %d：%d 帧推完，拖尾峰值 %d 样本" % [kind, frames, peak])
+
+	# 3) 刀光必须留在世界空间：转视角不能把它带走
+	if not wv.slash_fx.top_level:
+		fails.append("slash_fx 不是 top_level，刀光会跟着相机转")
+	wv.slash_kind = 2
+	wv.melee_swing()
+	while wv.swing < wv.TRAIL_EMIT1:
+		wv._process(1.0 / 60.0)
+	if wv._t_count < 2:
+		fails.append("劈砍段没采到拖尾样本")
+	else:
+		var head: int = (wv._t_head + wv._t_count - 1) % wv.TRAIL_CAP
+		var world_before: Vector3 = wv._t_out[head]
+		var cam_local_before: Vector3 = wv.global_transform.affine_inverse() * world_before
+		player.yaw += PI * 0.5
+		player.rotation.y = player.yaw
+		await get_tree().process_frame
+		var cam_local_after: Vector3 = wv.global_transform.affine_inverse() * world_before
+		var local_shift := cam_local_before.distance_to(cam_local_after)
+		var world_shift := world_before.distance_to(wv._t_out[head])
+		print("[KNIFE] 转身 90°：样本世界位移 %.4f m，相机空间位移 %.3f m" % [world_shift, local_shift])
+		if world_shift > 0.001:
+			fails.append("转身把刀光的世界坐标改了：%.4f m" % world_shift)
+		if local_shift < 0.30:
+			fails.append("刀光没留在世界里：转身后相机空间位移只有 %.3f m" % local_shift)
+		if not wv.slash_fx.global_transform.is_equal_approx(Transform3D.IDENTITY):
+			fails.append("slash_fx 的 global_transform 不是单位阵")
+
+	# 连招缓存只能在最后 0.18s 开启，并且切枪会清理。
+	wv.swing = 0.1
+	wv.queue_melee()
+	if wv.take_melee_buffer():
+		fails.append("起手阶段错误接受连招缓存")
+	wv.swing = 0.6
+	wv.queue_melee()
+	if not wv.take_melee_buffer() or wv.take_melee_buffer():
+		fails.append("连招缓存丢失或重复消费")
+	wv.queue_melee()
+	wv.show_weapon("pistol")
+	if wv.take_melee_buffer() or not wv.wrist.transform.is_equal_approx(Transform3D.IDENTITY):
+		fails.append("切枪未清理小刀分层变换/缓存")
+	wv.show_weapon("knife")
+	for kind in 3:
+		var hit_ms: float = wv.swing_hit_s(kind) * wv.SWING_SEC * 1000.0
+		if hit_ms < 70.0 or hit_ms > 90.0:
+			fails.append("命中帧超出 70–90ms")
+	wv.melee_swing()
+	wv._process(0.08)
+	var chain: Transform3D = wv.arm_motion.transform * wv.wrist.transform * wv.holder.transform
+	var expected: Transform3D = wv.swing_xform(wv.swing, wv.slash_kind)
+	if chain.origin.distance_to(expected.origin) > 0.001:
+		fails.append("手腕/前臂分层后握柄支点偏离")
+
+	var live_hand := wv.model_root.get_node("KnifeHand") as MeshInstance3D
+	var grip_camera: Vector3 = wv.to_local(wv.holder.to_global(wv.KNIFE_GRIP_MODEL))
+	var hand_grip: Vector3 = wv.to_local(live_hand.to_global(wv.knife_hand_grip_local()))
+	var forearm_end: Vector3 = wv.to_local(live_hand.to_global(Vector3(0.0, wv.KNIFE_HAND_SIZE.y * 0.5, 0.0)))
+	if grip_camera.distance_to(hand_grip) > 0.001:
+		fails.append("手臂握持端未连接刀柄")
+	if not live_hand.transform.is_equal_approx(Transform3D(Basis.IDENTITY, wv.KNIFE_HAND_CENTER)):
+		fails.append("手臂未与刀共用查看器装配关系")
+
+	# 4) 伤害必须在命中帧才结算：点击瞬间不结算，推到命中帧才结算
+	_clear_all()
+	_switch_slot(1)
+	wv.show_weapon("knife")
+	await get_tree().process_frame
+	var tc = ChickenScript.new()
+	add_child(tc)
+	tc.setup(world, player, false, false)
+	tc.position = Vector3(player.position.x, 0.0, player.position.z) \
+		- player.camera.global_transform.basis.z * 1.2
+	tc.hp = 25
+	tc.max_hp = 25
+	tc.died.connect(_on_chicken_died)
+	chickens.append(tc)
+	if chickens.is_empty():
+		fails.append("没能生成测试鸡")
+	else:
+		var c = chickens[0]
+		c.hp = 25
+		fire_cd = 0.0
+		_try_fire()
+		if not _melee_pending:
+			fails.append("点击后没有挂起近战结算")
+		if not c.alive:
+			fails.append("伤害在点击瞬间就结算了（应该在劈砍命中帧）")
+		var guard := 0
+		while _melee_pending and guard < 200:
+			wv._process(1.0 / 60.0)
+			guard += 1
+		if c.alive:
+			fails.append("推到命中帧后鸡还没死")
+		print("[KNIFE] 命中帧结算：点击后 %d 帧击杀" % guard)
+
+	if fails.is_empty():
+		print("[KNIFE] ===== 全部通过")
+	else:
+		for f in fails:
+			print("[KNIFE] 失败：", f)
+		print("[KNIFE] ===== %d 项失败" % fails.size())
+	preload("res://scripts/check_exit.gd").finish(get_tree(), self, 0 if fails.is_empty() else 1)
+
+
+## --knife-swing：采景用。三招依次触发并打印拖尾样本数；第四刀挥到一半转身 90°，
+## 让录屏里能直接看到刀光留在原地而不是跟着视角走。
+func _knife_swing_capture() -> void:
+	_start_game()
+	for i in 4:
+		await get_tree().process_frame
+	_clear_all()
+	_switch_slot(1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	weapon_view.show_weapon("knife")
+	await get_tree().process_frame
+	# 先留 0.75 秒待机，再以真实 0.40 秒间隔录五连击。
+	for f in 45:
+		await get_tree().process_frame
+	for i in 5:
+		weapon_view.melee_swing()
+		var peak := 0
+		for f in 24:
+			await get_tree().process_frame
+			peak = maxi(peak, weapon_view._t_count)
+		print("[KNIFE] 第 %d 刀 kind=%d 拖尾峰值 %d 样本" % [i + 1, weapon_view.slash_kind, peak])
+	# 第四刀：挥到劈砍段中段再转身，刀光应该留在原地
+	weapon_view.melee_swing()
+	for f in 10:
+		await get_tree().process_frame
+	var head: int = (weapon_view._t_head + weapon_view._t_count - 1) % weapon_view.TRAIL_CAP
+	var before: Vector3 = weapon_view._t_out[head]
+	player.yaw += PI * 0.5
+	player.rotation.y = player.yaw
+	for f in 30:
+		await get_tree().process_frame
+	print("[KNIFE] 第 4 刀 kind=%d 转身 90°：头部样本世界位移 %.4f m" % [
+		weapon_view.slash_kind, before.distance_to(weapon_view._t_out[head])])
 
 
 ## 采景用：把 3 只鸡丢到玩家正前方，检查隔墙轮廓到底有没有画出来
@@ -892,6 +1134,102 @@ func _ui_preview() -> void:
 	await get_tree().process_frame
 	_open_settings()
 	print("[UI] 设置页已弹出")
+
+
+## 采景用：打开设置页并切到指定页签，逐个页签截图查排版（--ui-tab N）
+func _ui_tab_preview(ti: int) -> void:
+	_start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_open_settings()
+	await get_tree().process_frame
+	var tabs: TabContainer = settings_menu.get("_tabs")
+	if tabs != null:
+		tabs.current_tab = clampi(ti, 0, tabs.get_tab_count() - 1)
+		print("[UI] 设置页 · 页签 %d/%d · 名称=%s" % [
+			tabs.current_tab, tabs.get_tab_count(), tabs.get_tab_title(tabs.current_tab)])
+	else:
+		print("[UI] 未取到 _tabs，仍在默认页签")
+
+
+## 采景/排障用：打印 HUD 各控件的实际屏幕矩形，用来核对多分辨率下是否互相压住
+func _hud_rect_preview() -> void:
+	_start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_update_hud()
+	await get_tree().process_frame
+	print("[RECT] 视口=%s" % str(get_viewport().get_visible_rect().size))
+	var named := {
+		"卡片_左": _card_score, "卡片_右": _card_right, "卡片_血": _card_hp, "卡片_弹": _card_ammo,
+		"SCORE": _lb_score, "COINS": _lb_coins, "DAY": _lb_day, "INFO": _lb_info,
+		"HATCH": _lb_hatch, "HP文字": _lb_hp, "AMMO": _lb_ammo, "血条": _hp_bar,
+	}
+	for k in named:
+		var c: Control = named[k]
+		if c == null:
+			continue
+		print("[RECT] %-8s pos=(%6.1f,%6.1f) size=(%6.1f,%6.1f) right=%6.1f bottom=%6.1f" % [
+			k, c.position.x, c.position.y, c.size.x, c.size.y,
+			c.position.x + c.size.x, c.position.y + c.size.y])
+	if hotbar != null:
+		print("[RECT] %-8s pos=(%6.1f,%6.1f) size=(%6.1f,%6.1f) right=%6.1f" % [
+			"物品栏", hotbar.position.x, hotbar.position.y, hotbar.size.x, hotbar.size.y,
+			hotbar.position.x + hotbar.size.x])
+
+
+## 排障用：连射时打印垂直累积后坐力，定位「射一会就没后坐力」
+func _recoil_probe() -> void:
+	_start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var guns := ["pistol", "rifle", "shark_gun"]
+	for gun in guns:
+		var def: Dictionary = WeaponViewScript.DEFS[gun]
+		var cfg: Dictionary = def.get("recoil", {})
+		var amount: float = float(def.get("kick", 0.0))
+		var interval: float = float(def.get("interval", 0.1))
+		var line := "[-PROBE] %-10s 间隔=%.3fs 每枪累积朝向(pitch+recoil+pulse，渲染钳在 %.3f)：" % [
+			gun, interval, player.VIEW_PITCH_MAX]
+		var always_grows: bool = true
+		var prev_recoil: float = 0.0
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		player.pitch = 0.0
+		for i in 30:
+			# 模拟两枪之间的真实时间流逝：脉冲衰减，累积 recoil 不动
+			player.recoil_pulse *= exp(-interval * player.pulse_rate)
+			if player.recoil_pulse < 0.00001: player.recoil_pulse = 0.0
+			var before_view: float = player.pitch + player.recoil + player.recoil_pulse
+			player.apply_recoil(amount, cfg)
+			var after_view: float = player.pitch + player.recoil + player.recoil_pulse
+			if player.recoil <= prev_recoil:
+				always_grows = false
+			prev_recoil = player.recoil
+			if i < 4 or i in [14, 15, 29]:
+				line += "%.4f(+%.4f) " % [after_view, after_view - before_view]
+		print(line)
+		print("[-PROBE]   30 发后累积=%.4f rad（无上限，持续增长=%s）" % [
+			player.recoil, str(always_grows)])
+
+	# 压枪抵扣：下压视角必须能把累积值放掉，给后续射击腾空间
+	player.recoil = 0.20
+	player.recoil_pulse = 0.0
+	player.pitch = 0.0
+	var view_before: float = player.pitch + player.recoil
+	player.apply_look_drop(0.08)
+	var view_after: float = player.pitch + player.recoil
+	# 画面 = pitch + recoil：玩家下压 0.08，画面就该精确下降 0.08（不多不少）
+	var expect_view: float = view_before - 0.08
+	print("[-PROBE] 压枪抵扣：recoil 0.20→%.3f pitch 0→%.3f；画面朝向 %.3f→%.3f（应=%.3f）" % [
+		player.recoil, player.pitch, view_before, view_after, expect_view])
+	var before_fire: float = player.recoil
+	player.apply_recoil(0.014, WeaponViewScript.DEFS["pistol"]["recoil"])
+	print("[-PROBE] 压枪后再开一枪：recoil %.3f→%.3f（应 >%.3f，证明后坐力复活）" % [
+		before_fire, player.recoil, before_fire])
+	player.recoil = 0.0
+	player.recoil_pulse = 0.0
+	player.pitch = 0.0
 
 
 # ---------------------------------------------------------------- 演示分镜
@@ -1421,14 +1759,13 @@ func _auto_tick(delta: float) -> void:
 			settings_menu._sliders.size(), settings_menu._checks.size(),
 			settings_menu._tabs.get_tab_count()])
 		settings_menu.cfg["fov"] = 95.0
-		settings_menu.cfg["recoil"] = 0.5
 		settings_menu.cfg["hitstop"] = false
 		settings_menu.cfg["sens"] = 0.0040
 		settings_menu.cfg["crosshair"] = false
 		settings_menu.cfg["fullscreen"] = true
 		_apply_settings(settings_menu.cfg)
-		print("[AUTO] 设置生效：FOV %.0f→%.0f  后坐力=%.2f  顿帧=%s  灵敏度=%.4f  准星=%s  全屏=%s" % [
-			fov0, player.camera.fov, player.recoil_scale, hitstop_on,
+		print("[AUTO] 设置生效：FOV %.0f→%.0f  顿帧=%s  灵敏度=%.4f  准星=%s  全屏=%s" % [
+			fov0, player.camera.fov, hitstop_on,
 			player.mouse_sens, crosshair.visible, settings_menu.cfg["fullscreen"]])
 		# 必须在 close() 之前恢复默认 —— close() 会写盘，不然测试值就被存成玩家的设置了
 		settings_menu.cfg = settings_menu.DEFAULTS.duplicate()
@@ -1437,6 +1774,25 @@ func _auto_tick(delta: float) -> void:
 			player.camera.fov, crosshair.visible, hitstop_on, settings_menu.cfg["fullscreen"]])
 		settings_menu.close()
 		print("[AUTO] 设置页关闭：visible=%s paused=%s" % [settings_menu.visible, get_tree().paused])
+
+		# ---- 旧档残留的后坐力键不得被读回（设置页已移除这两项）
+		var mig := ConfigFile.new()
+		mig.set_value("game", "recoil", 0.0)
+		mig.set_value("game", "aim_recoil", 0.0)
+		mig.set_value("game", "fov", 88.0)            # 玩家自己调过的要保住
+		mig.save(settings_menu.PATH)
+		settings_menu.load_cfg()
+		print("[AUTO] 旧档后坐力键忽略：recoil=%s aim_recoil=%s（都应 false） fov=%.0f（应 88）" % [
+			settings_menu.cfg.has("recoil"), settings_menu.cfg.has("aim_recoil"),
+			float(settings_menu.cfg.get("fov", 0.0))])
+		settings_menu.cfg = settings_menu.DEFAULTS.duplicate()
+		_apply_settings(settings_menu.cfg)
+		settings_menu.save_cfg()                      # 整体覆盖，顺手清掉旧档残留键
+		settings_menu.load_cfg()
+		var chk := ConfigFile.new()
+		chk.load(settings_menu.PATH)
+		print("[AUTO] 存档已清洗：recoil=%s aim_recoil=%s（都应 false）" % [
+			chk.has_section_key("game", "recoil"), chk.has_section_key("game", "aim_recoil")])
 
 		# ---- 本轮新增：HUD 计数 / 提示优先级 / 受伤红闪 / 得分飘字 / 孵化提示 / MSAA / 枪身手感
 		_update_hud()
@@ -1458,7 +1814,7 @@ func _auto_tick(delta: float) -> void:
 			if lb.visible:
 				vis_pop += 1
 				pop_x0 = minf(pop_x0, lb.position.x)
-		print("[AUTO] 左上角加分：池=%d 当前=%d 可见=%d 起始x=%.0f（应 8 / 2 / 2 / 约 190）" % [
+		print("[AUTO] 左上角加分：池=%d 当前=%d 可见=%d 起始x=%.0f（应 8 / 2 / 2 / 约 218）" % [
 			_pop_pool.size(), _pop_active.size(), vis_pop, pop_x0])
 		var test_egg = null
 		if eggs.is_empty():
@@ -1476,6 +1832,101 @@ func _auto_tick(delta: float) -> void:
 		weapon_view.recoil(0.9 * player.recoil_scale)
 		print("[AUTO] 枪身后坐随设置：scale=0 → punch=%.2f（应 0）" % weapon_view.punch)
 		player.recoil_scale = 1.0
+
+		# ---- 连续射击后坐力持续累积、没有上限；瞬时脉冲与压枪抵扣照旧
+		var pc: Dictionary = WeaponViewScript.DEFS["pistol"]["recoil"]
+		var pamount: float = float(WeaponViewScript.DEFS["pistol"]["kick"])
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		for i in 30:
+			player.recoil_pulse *= exp(-0.105 * player.pulse_rate)   # 模拟手枪射速间隔
+			player.apply_recoil(pamount, pc)
+		var accum: float = player.recoil
+		player.recoil_pulse *= exp(-0.105 * player.pulse_rate)   # 等这一枪的间隔
+		var pulse_before: float = player.recoil_pulse
+		player.apply_recoil(pamount, pc)
+		var pulse_lift: float = player.recoil_pulse - pulse_before
+		var step: float = player.recoil - accum
+		print("[AUTO] 后坐力无上限：30 发累积=%.4f rad（旧上限 0.20，应超出）再发一枪 +%.4f rad，脉冲抬升=%.4f（都应 >0）" % [
+			accum, step, pulse_lift])
+		_check(accum > 0.20 and step > 0.0 and pulse_lift > 0.0, "后坐力上抬被截断")
+
+		var view0: float = player.pitch + player.recoil
+		player.apply_look_drop(0.08)
+		var view1: float = player.pitch + player.recoil
+		var freed_before: float = player.recoil
+		player.apply_recoil(pamount, pc)
+		print("[AUTO] 压枪后可继续累积：画面 %.3f→%.3f（应降 0.08）  recoil %.3f→%.3f（应回升）" % [
+			view0, view1, freed_before, player.recoil])
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+
+		# ---- 一发子弹只采样一次方向：命中判定必须复用 fire() 的返回值
+		# 若事后重新 aim_dir()，本发已加的 recoil 会把弹着点抬到准星上方。
+		var spread_save: float = player.spread
+		var extra_save: float = player.spread_extra
+		var alive_save: bool = player.alive
+		var pitch_save: float = player.pitch
+		var yaw_save: float = player.yaw
+		player.alive = true                 # 前面的死亡测试可能把玩家打死了
+		player.pitch = 0.0                  # 之前的测试可能把 pitch 推高，归零只比后坐力差异
+		player.yaw = 0.0
+		player.spread = 0.0                 # 关掉随机散布，只比后坐力造成的偏差
+		player.spread_extra = 0.0
+		var fired_dir: Vector3 = player.fire(0.05, pc)
+		var after_dir: Vector3 = player.aim_dir()   # fire() 已累加本发后坐力
+		var drift_deg: float = rad_to_deg(fired_dir.angle_to(after_dir))
+		print("[AUTO] 本发弹道不被本发后坐力污染：fire 与事后 aim_dir 差 %.2f°（应 >0；命中判定必须复用 fire 返回值）" % drift_deg)
+		player.spread = spread_save
+		player.spread_extra = extra_save
+		player.alive = alive_save
+		player.pitch = pitch_save
+		player.yaw = yaw_save
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+
+		# ---- 重开必须清后坐力：竖直 recoil 不回正，死在连射里会带进新局
+		player.recoil = 0.35
+		player.recoil_yaw = 0.04
+		player.recoil_pulse = 0.05
+		player.shake_amp = 0.03
+		player.kick = 0.05
+		_start_game()
+		print("[AUTO] 重开清后坐力：recoil=%.3f yaw=%.3f pulse=%.3f shake=%.3f（都应 0）" % [
+			player.recoil, player.recoil_yaw, player.recoil_pulse, player.shake_amp])
+
+		# ---- 累积不封顶，但画面朝向挡在 89° 内，不能翻过天顶
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		player.pitch = 0.0
+		player.recoil_scale = 1.0
+		var shark_cfg: Dictionary = WeaponViewScript.DEFS["shark_gun"]["recoil"]
+		for i in 60:
+			player.apply_recoil(0.055, shark_cfg)
+		var high_recoil: float = player.recoil
+		var raw_view: float = player.pitch + player.recoil + player.recoil_pulse
+		var raw_aim: float = player.pitch + (player.recoil + player.recoil_pulse) * player.aim_recoil_factor
+		var shown_view: float = minf(raw_view, player.VIEW_PITCH_MAX)
+		var shown_aim: float = maxf(player.PITCH_DOWN_LIMIT, minf(raw_aim, player.VIEW_PITCH_MAX))
+		print("[AUTO] 累积不封顶/画面不翻面：60 发 recoil=%.3f rad 原始朝向=%.3f 渲染朝向=%.3f（应 <=%.3f）" % [
+			high_recoil, raw_view, shown_view, player.VIEW_PITCH_MAX])
+		_check(high_recoil > 1.5 and shown_view > 1.0 and shown_aim > 1.0, "后坐力累积被截断")
+		_check(shown_view <= player.VIEW_PITCH_MAX + 0.00001 and shown_aim <= player.VIEW_PITCH_MAX + 0.00001,
+			"上抬翻过垂直")
+		# 顶到上限后压枪仍要等量抵扣累积值（画面在降回上限以下时随之下降）
+		var before_drop: float = player.recoil
+		player.apply_look_drop(0.1)
+		var after_drop: float = player.recoil
+		print("[AUTO] 顶到上限后压枪：recoil %.3f→%.3f（应降 0.10）" % [before_drop, after_drop])
+		_check(absf((before_drop - after_drop) - 0.1) < 0.001, "顶到上限后压枪无效")
+		# 手动抬头也不能翻过天顶
+		player.apply_look_drop(-10.0)
+		print("[AUTO] 手动抬头不翻面：pitch=%.3f rad（应 <=%.3f）" % [player.pitch, player.VIEW_PITCH_MAX])
+		_check(player.pitch <= player.VIEW_PITCH_MAX + 0.00001, "手动抬头翻过垂直")
+		player.recoil = 0.0
+		player.recoil_pulse = 0.0
+		player.pitch = 0.0
+
 		settings_menu.cfg["msaa"] = 0
 		settings_menu._reset_defaults()
 		print("[AUTO] 恢复默认同步 MSAA：cfg=%d 下拉框=%d（都应 2）" % [
@@ -1648,5 +2099,3 @@ func _eggs_near(pos: Vector3, r: float) -> int:
 		if Vector2(e.position.x - pos.x, e.position.z - pos.z).length() < r:
 			n += 1
 	return n
-
-

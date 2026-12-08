@@ -78,6 +78,7 @@ static func ensure_assets() -> void:
 	_built = true
 	var skin := Art.mat(Art.pixel_texture("shark_skin",
 		Color("#5c7c8f"), [Color("#68899c"), Color("#51707f"), Color("#7595a6")], Color("#3e5866")))
+	Art.organic(skin)
 	var belly := Art.mat(null, Color("#dfe9ee"))
 	var tooth := Art.mat(null, Color("#f7f5ea"))
 	var mouth := Art.mat(null, Color("#5b2530"))
@@ -132,11 +133,9 @@ static func ensure_assets() -> void:
 	])
 
 	# 鲨鱼鳍：背鳍 + 尾鳍
-	_mesh["fin"] = Art.build_voxel_mesh([
-		{"c": Vector3(0, 0.30, 0.02), "s": Vector3(0.10, 0.52, 0.46), "m": skin, "rot": Vector3(0.30, 0, 0)},
-	])
+	_mesh["fin"] = Art.dorsal_fin(skin)
 	_mesh["tail"] = Art.build_voxel_mesh([
-		{"c": Vector3(0, 0, 0), "s": Vector3(0.10, 0.72, 0.40), "m": skin, "rot": Vector3(0, 0, 0)},
+		{"c": Vector3(0, 0, 0), "s": Vector3(0.14, 0.88, 0.48), "m": skin, "rot": Vector3(0, 0, 0)},
 	])
 
 	_mesh["leg"] = Art.build_voxel_mesh([

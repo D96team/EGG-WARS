@@ -25,7 +25,7 @@ static func ensure_assets() -> void:
 		Color("#f7f3e8"), [Color("#ffffff"), Color("#ece5d4"), Color("#ddd5c0")], Color("#cfc7b2"))
 	_mat.albedo_texture = tex
 	_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	_mat.roughness = 0.75
+	Art.organic(_mat, 0.12)
 	# 蛋形：球体在 Y 轴拉长
 	var sphere := SphereMesh.new()
 	sphere.radius = 0.19
@@ -53,11 +53,22 @@ func setup(p_hatch: float, p_nest: int, p_mini: bool = false) -> void:
 	mi.position = Vector3(0, 0.22, 0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(mi)
+	var contact := MeshInstance3D.new()
+	var disk := CylinderMesh.new()
+	disk.top_radius = 0.16
+	disk.bottom_radius = 0.16
+	disk.height = 0.001
+	disk.radial_segments = 12
+	contact.mesh = disk
+	contact.material_override = Art.contact_shadow()
+	contact.position.y = 0.006
+	contact.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(contact)
 	# 蛋一落地就轻微弹一下（迷你蛋从头到尾都是 1/5 大小）
 	var full := Vector3.ONE * (MINI_SCALE if mini else 1.0)
 	scale = full * 0.2
 	var tw := create_tween()
-	tw.tween_property(self, "scale", full, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(self, "scale", full, 0.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 
 func tick(delta: float) -> void:

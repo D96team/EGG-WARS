@@ -1,0 +1,330 @@
+{
+	"clips": {
+		"idle": {
+			"duration": 0.0,
+			"frames": [
+				{
+					"angles_deg": [
+						-77.0,
+						23.0,
+						-3.15
+					],
+					"easing": "windup",
+					"position_mm": [
+						22.0,
+						-47.1339199542999,
+						-220.0
+					],
+					"time": 0.0
+				}
+			],
+			"hit_time": -1.0
+		},
+		"left_right": {
+			"duration": 0.4,
+			"frames": [
+				{
+					"angles_deg": [
+						-77.0,
+						23.5,
+						-3.0
+					],
+					"easing": "windup",
+					"position_mm": [
+						22.0,
+						-47.0,
+						-220.0
+					],
+					"time": 0.0
+				},
+				{
+					"angles_deg": [
+						-134.3,
+						26.5,
+						123.65
+					],
+					"easing": "strike",
+					"position_mm": [
+						-543.7321600914,
+						61.6339199542999,
+						-220.0
+					],
+					"time": 0.032
+				},
+				{
+					"angles_deg": [
+						-98.35,
+						-30.5,
+						123.65
+					],
+					"easing": "strike",
+					"position_mm": [
+						-185.6339199543,
+						87.0,
+						-220.0
+					],
+					"time": 0.081038961038961
+				},
+				{
+					"angles_deg": [
+						-111.0,
+						-60.0,
+						88.8
+					],
+					"easing": "hold",
+					"position_mm": [
+						311.755455493927,
+						25.0,
+						-180.0
+					],
+					"time": 0.128
+				},
+				{
+					"angles_deg": [
+						-135.0,
+						10.0,
+						0.0
+					],
+					"easing": "smooth",
+					"position_mm": [
+						284.510910987854,
+						-40.5,
+						-180.0
+					],
+					"time": 0.184
+				},
+				{
+					"angles_deg": [
+						-77.0,
+						23.0,
+						-3.0
+					],
+					"easing": "smooth",
+					"position_mm": [
+						22.0,
+						-47.0,
+						-220.0
+					],
+					"time": 0.4
+				}
+			],
+			"hit_time": 0.08096
+		},
+		"right_left": {
+			"duration": 0.4,
+			"frames": [
+				{
+					"angles_deg": [
+						-77.0,
+						23.0,
+						-3.0
+					],
+					"easing": "windup",
+					"position_mm": [
+						22.0,
+						-47.0,
+						-220.0
+					],
+					"time": 0.0
+				},
+				{
+					"angles_deg": [
+						-97.0,
+						34.5,
+						-6.0
+					],
+					"easing": "strike",
+					"position_mm": [
+						55.1892322301865,
+						113.0,
+						-200.0
+					],
+					"time": 0.032
+				},
+				{
+					"angles_deg": [
+						-30.0,
+						4.35,
+						40.0
+					],
+					"easing": "smooth",
+					"position_mm": [
+						-412.0,
+						-9.0,
+						-200.0
+					],
+					"time": 0.081038961038961
+				},
+				{
+					"angles_deg": [
+						-30.2,
+						-6.5,
+						47.15
+					],
+					"easing": "hold",
+					"position_mm": [
+						-144.0,
+						-98.5,
+						-200.0
+					],
+					"time": 0.128
+				},
+				{
+					"angles_deg": [
+						-32.65,
+						-17.5,
+						-8.85
+					],
+					"easing": "smooth",
+					"position_mm": [
+						55.0,
+						-109.0,
+						-200.0
+					],
+					"time": 0.264
+				},
+				{
+					"angles_deg": [
+						-77.0,
+						23.0,
+						-3.0
+					],
+					"easing": "smooth",
+					"position_mm": [
+						22.0,
+						-47.0,
+						-220.0
+					],
+					"time": 0.4
+				}
+			],
+			"hit_time": 0.08096
+		},
+		"thrust": {
+			"duration": 0.4,
+			"frames": [
+				{
+					"angles_deg": [
+						-77.0,
+						23.0,
+						-25.0000019073486
+					],
+					"easing": "windup",
+					"position_mm": [
+						22.0,
+						-47.0,
+						-220.0
+					],
+					"time": 0.0
+				},
+				{
+					"angles_deg": [
+						-115.0,
+						-50.0,
+						-20.0
+					],
+					"easing": "strike",
+					"position_mm": [
+						-27.9577883481979,
+						-35.0,
+						-80.0
+					],
+					"time": 0.032
+				},
+				{
+					"angles_deg": [
+						-120.0,
+						-53.0,
+						18.0
+					],
+					"easing": "hold",
+					"position_mm": [
+						-40.0,
+						-40.0,
+						-240.0
+					],
+					"time": 0.128
+				},
+				{
+					"angles_deg": [
+						-110.0,
+						-50.0,
+						-10.0
+					],
+					"easing": "smooth",
+					"position_mm": [
+						-45.0,
+						-40.0,
+						-250.0
+					],
+					"time": 0.184
+				},
+				{
+					"angles_deg": [
+						-105.5,
+						-47.0519752502441,
+						5.0427565574646
+					],
+					"easing": "smooth",
+					"position_mm": [
+						-10.0,
+						-40.0,
+						-160.0
+					],
+					"time": 0.3028
+				},
+				{
+					"angles_deg": [
+						-77.0,
+						23.0,
+						-3.0
+					],
+					"easing": "smooth",
+					"position_mm": [
+						22.0,
+						-47.0,
+						-220.0
+					],
+					"time": 0.4
+				}
+			],
+			"hit_time": 0.08768
+		}
+	},
+	"coordinates": "Godot camera: X right, Y up, Z toward viewer",
+	"hand": {
+		"angles_deg": [
+			0.0,
+			0.0,
+			0.0
+		],
+		"position_mm": [
+			270.0,
+			-220.0,
+			-338.0
+		],
+		"rotation_order": "Rz(roll)*Rx(pitch)*Ry(yaw)",
+		"size_mm": [
+			74.0,
+			260.0,
+			78.0
+		]
+	},
+	"preview": {
+		"aspect": 1.77777777777778,
+		"fov": 76.0,
+		"offset_mm": [
+			140.0,
+			-55.0,
+			-10.0
+		],
+		"scale": 0.78
+	},
+	"rotation_order": "Rz(roll)*Rx(pitch)*Ry(yaw)*Ry(-90)*Rx(90)",
+	"schema_version": 1,
+	"units": {
+		"angles": "degrees",
+		"position": "mm",
+		"time": "seconds"
+	}
+}

@@ -8,6 +8,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKS = {
+    "knife-pose": ("tools/knife_pose_audit.gd", "[POSE] PASS"),
+    "knife-art": ("tools/knife_art_audit.gd", "[ART] PASS"),
     "map": ("scripts/gen_test.gd", "[MAP] ===== 全部通过"),
     "movement": ("scripts/chicken_probe.gd", "碰撞检查全部通过"),
     "game": ("--auto", "[AUTO] ===== 全部测试通过"),
@@ -16,10 +18,12 @@ CHECKS = {
     "restart": ("tools/review_probe.gd", "[R] 结论：通过"),
     "inventory": ("tools/review_probe2.gd", "[R2] PASS"),
     "doors-and-eggs": ("tools/door_egg_probe.gd", "[DOORS-EGGS] PASS"),
+    "knife": ("--knife-check", "[KNIFE] ===== 全部通过"),
 }
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default=os.getenv("GODOT", "godot"))
     engine = parser.parse_args().godot

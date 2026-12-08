@@ -12,6 +12,9 @@ const COMMON := ["shot", "kill", "hurt", "hatch"]
 const EXTRA_GAP_MS := 500     # 常用动作：播完之后再等 0.5 秒才算「可以再次触发」
 ## 少数 key 用专属冷却（毫秒），不套用上面那套规则
 const GAP := {
+	"knife_swing": 180,
+	"knife_hit": 100,
+	"knife_finish": 100,
 	# 命中音：自动步枪 0.075 秒一发，不设专属间隔会被叠成一坨噪音。
 	# 95 毫秒 = 每秒最多 10 声，连射时听到的是「噗噗噗」而不是糊成一片。
 	"hit": 95,
@@ -23,6 +26,9 @@ const GAP := {
 ## key -> [文件名, 响度增益]
 ## 增益来自文档的 ffmpeg volumedetect 实测，把这包 -2.6dB ~ -26.6dB 的差异拉平到 -14dB
 const LIB := {
+	"knife_swing": ["sfx_ice", 0.66],
+	"knife_hit": ["sfx_fight_hit", 0.71],
+	"knife_finish": ["sfx_bone_break", 0.84],
 	"hit":           ["sfx_slap", 2.79],          # 打中但没打死：闷「噗」，和开火的脆响、击杀的惨叫完全不同
 	"laser":         ["sfx_laser", 3.31],
 	"shot":          ["sfx_bone_break", 0.84],   # 枪声：0.26 秒的干脆脆响，每秒 10 发也不会叠成噪音
