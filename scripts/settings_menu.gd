@@ -1,4 +1,6 @@
 extends CanvasLayer
+
+const UIFonts := preload("res://scripts/ui/ui_fonts.gd")
 ## 设置页：游戏里按 Esc 呼出，改完立即生效，关闭时写盘。
 ## 分四页：手感（视野/顿帧）、操作（灵敏度/反转）、音频、画面。
 ## 后坐力参数属于武器配置，只在代码/编辑器里调，不对玩家暴露。
@@ -21,17 +23,28 @@ const DEFAULTS := {
 	"mute": false,
 	"shadows": true,
 	"msaa": 2,
+	"ui_scale": 0,
+	"motion": 0,
+	"cross_color": 0,
+	"cross_thick": false,
+	"cross_dot": true,
+	"hit_marker": true,
+	"feedback": 0,
+	"color_aid": false,
+	"captions": true,
 	"fullscreen": false,
 }
 
 var cfg := {}
 var _font: Font
+var _panel: PanelContainer
 var _root: Control
 var _tabs: TabContainer
 var _sliders := {}      # key -> HSlider
 var _values := {}       # key -> Label（滑块右边的数值）
 var _checks := {}       # key -> CheckButton
 var _fmts := {}         # key -> Callable
+var _options: Dictionary = {}
 var _msaa_option: OptionButton   # 恢复默认时要同步下拉框显示，否则显示值和实际值不一致
 
 
@@ -65,18 +78,18 @@ func save_cfg() -> void:
 
 # ---------------------------------------------------------------- UI
 ## 造扁平样式盒：底色 + 描边 + 小圆角，贴合深底 + 铜金的硬朗调性。
-func _sb(bg: Color, border: Color, bw: int, radius: int) -> StyleBoxFlat:
+func _sb(bg: Color, border: Color, bw: int, _radius: int) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
 	s.border_width_left = bw
-	s.border_width_right = bw
+	s.border_width_right = bw + 1
 	s.border_width_top = bw
-	s.border_width_bottom = bw
-	s.corner_radius_top_left = radius
-	s.corner_radius_top_right = radius
-	s.corner_radius_bottom_left = radius
-	s.corner_radius_bottom_right = radius
+	s.border_width_bottom = bw + 1
+	s.corner_radius_top_left = 0
+	s.corner_radius_top_right = 0
+	s.corner_radius_bottom_left = 0
+	s.corner_radius_bottom_right = 0
 	s.content_margin_left = 10.0
 	s.content_margin_right = 10.0
 	s.content_margin_top = 4.0
@@ -88,8 +101,10 @@ func _sb(bg: Color, border: Color, bw: int, radius: int) -> StyleBoxFlat:
 func _install_widget_theme(th: Theme) -> void:
 	var normal := _sb(Color(0.12, 0.14, 0.18, 0.95), Color(0.45, 0.48, 0.55, 0.55), 1, 4)
 	var hover := _sb(Color(0.20, 0.17, 0.12, 0.98), Color(1.0, 0.80, 0.36, 0.85), 1, 4)
-	var pressed := _sb(Color(0.32, 0.22, 0.10, 1.0), Color(1.0, 0.86, 0.42, 1.0), 2, 4)
-	var focus := _sb(Color(0, 0, 0, 0), Color(1.0, 0.86, 0.42, 1.0), 2, 4)
+	var pressed := _sb(Color(0.17, 0.14, 0.095, 1.0), Color(1.0, 0.86, 0.42, 1.0), 2, 4)
+	var focus := _sb(Color(0, 0, 0, 0), Color(1.0, 0.86, 0.42, 1.0), 3, 0)
+	focus.border_width_right = 3
+	focus.border_width_bottom = 3
 	for t: String in ["Button", "CheckButton", "OptionButton"]:
 		th.set_stylebox("normal", t, normal)
 		th.set_stylebox("hover", t, hover)
@@ -112,7 +127,7 @@ func _install_widget_theme(th: Theme) -> void:
 	th.set_stylebox("focus", "HSlider", focus)
 
 	# TabContainer 页签：选中铜金、未选中深灰
-	th.set_stylebox("tab_selected", "TabContainer", _sb(Color(0.20, 0.16, 0.10, 1.0), Color(1.0, 0.80, 0.36, 0.9), 1, 4))
+	th.set_stylebox("tab_selected", "TabContainer", _sb(Color(0.12, 0.10, 0.07, 1.0), Color(1.0, 0.80, 0.36, 0.9), 1, 4))
 	th.set_stylebox("tab_unselected", "TabContainer", _sb(Color(0.10, 0.11, 0.14, 0.9), Color(0.40, 0.42, 0.48, 0.4), 1, 4))
 	th.set_stylebox("panel", "TabContainer", _sb(Color(0.07, 0.08, 0.10, 0.9), Color(0.40, 0.42, 0.48, 0.35), 1, 4))
 
@@ -136,6 +151,7 @@ func _build() -> void:
 
 	# 面板居中：锚点保证宽高比变化时不会偏左、底部按钮不会被裁掉
 	var panel := PanelContainer.new()
+	_panel = panel
 	panel.anchor_left = 0.5
 	panel.anchor_top = 0.5
 	panel.anchor_right = 0.5
@@ -144,10 +160,12 @@ func _build() -> void:
 	# 高度故意给得比内容最小尺寸小：PanelContainer 不会被压到 min size 以下，
 	# 于是面板自动贴合成最高的那个页签（操作页），底部不再留一大块空白。
 	panel.offset_left = -425.0
-	panel.offset_top = -200.0
+	panel.offset_top = -239.0
 	panel.offset_right = 425.0
-	panel.offset_bottom = 200.0
+	panel.offset_bottom = 239.0
 	_root.add_child(panel)
+	changed.connect(func(_cfg: Dictionary) -> void: _layout_panel())
+	_layout_panel.call_deferred()
 
 	# 面板四角铜金括号：作为 panel 的子节点，PanelContainer 会把它铺满内容区，
 	# 于是面板被内容撑大 / 缩小时括号都跟着走。之前按固定 850×588 偏移画，
@@ -178,7 +196,8 @@ func _build() -> void:
 	head.add_child(head_ico)
 	var title := Label.new()
 	title.text = "设  置"
-	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_font_size_override("font_size", 28)
+	UIFonts.title_style(title, 700, 2)
 	head.add_child(title)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -206,8 +225,9 @@ func _build() -> void:
 	_build_control(_page("操作"))
 	_build_audio(_page("音频"))
 	_build_video(_page("画面"))
+	_build_accessibility(_page("辅助"))
 	# 页签图标：TabContainer 只吃 Texture2D，用 _tab_icon 把 16×16 体素字形烘成贴图
-	var kinds: Array[StringName] = [&"feel", &"control", &"audio", &"video"]
+	var kinds: Array[StringName] = [&"feel", &"control", &"audio", &"video", &"feel"]
 	for i in _tabs.get_tab_count():
 		_tabs.set_tab_title(i, _tabs.get_child(i).name)
 		if i < kinds.size():
@@ -249,6 +269,9 @@ func _tint_btn(b: Button, on: bool) -> void:
 		var old = b.get_meta("hover_tw")
 		if old is Tween and (old as Tween).is_valid():
 			(old as Tween).kill()
+	if int(cfg.get("motion", 0)) == 2:
+		b.modulate = Color.WHITE
+		return
 	var tw := create_tween()
 	tw.tween_property(b, "modulate", Color(1.06, 1.04, 0.96) if on else Color.WHITE, 0.12).set_trans(Tween.TRANS_SINE)
 	b.set_meta("hover_tw", tw)
@@ -369,12 +392,52 @@ func _build_video(p: VBoxContainer) -> void:
 	p.add_child(row)
 
 
+# ---- 辅助：紧凑双列，避免新增选项撑出 720p 屏幕。
+func _option(page: VBoxContainer, key: String, title: String, values: Array) -> void:
+	var row := HBoxContainer.new()
+	row.add_child(_row_label(title))
+	var option := OptionButton.new()
+	option.custom_minimum_size = Vector2(190, 32)
+	for value in values:
+		option.add_item(String(value))
+	option.select(int(cfg[key]))
+	option.item_selected.connect(func(i: int) -> void:
+		cfg[key] = i
+		changed.emit(cfg))
+	row.add_child(option)
+	page.add_child(row)
+	_options[key] = option
+
+
+func _build_accessibility(p: VBoxContainer) -> void:
+	p.add_theme_constant_override("separation", 8)
+	_option(p, "ui_scale", "HUD / 设置缩放", ["100%", "115%", "130%"])
+	_option(p, "motion", "界面动效", ["完整", "减弱", "关闭"])
+	_option(p, "cross_color", "准星颜色", ["柔白", "铜金", "青蓝", "暖红"])
+	_option(p, "feedback", "命中反馈", ["完整", "精简", "仅音效"])
+	var row := HBoxContainer.new()
+	var left := VBoxContainer.new()
+	var right := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(left)
+	row.add_child(right)
+	p.add_child(row)
+	_check(left, "cross_thick", "加粗准星")
+	_check(left, "cross_dot", "准星中心点")
+	_check(left, "hit_marker", "命中标记")
+	_check(right, "color_aid", "敌人轮廓辅助")
+	_check(right, "captions", "关键声音文字提示")
+
+
 # ---------------------------------------------------------------- 行为
 func _reset_defaults() -> void:
 	cfg = DEFAULTS.duplicate()
 	for k in _sliders.keys():
 		_sliders[k].value = float(cfg[k])
 		_values[k].text = _fmts[k].call(float(cfg[k]))
+	for k in _options.keys():
+		_options[k].select(int(cfg[k]))
 	for k in _checks.keys():
 		_checks[k].button_pressed = bool(cfg[k])
 	if _msaa_option != null and is_instance_valid(_msaa_option):
@@ -447,17 +510,12 @@ func _tab_rect(im: Image, x0: int, y0: int, x1: int, y1: int, c: Color) -> void:
 
 
 func _pick_font() -> Font:
-	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray([
-		"Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "DengXian",
-		"PingFang SC", "Noto Sans CJK SC",
-	])
-	sf.allow_system_fallback = true
-	if sf.get_string_size("升级", HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x > 0.0:
-		return sf
-	for path in ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/simhei.ttf"]:
-		if FileAccess.file_exists(path):
-			var ff := FontFile.new()
-			if ff.load_dynamic_font(path) == OK:
-				return ff
-	return ThemeDB.fallback_font
+	return UIFonts.get_font(500)
+
+func _layout_panel() -> void:
+	if _panel == null:
+		return
+	var factor: float = [1.0, 1.15, 1.30][clampi(int(cfg.get("ui_scale", 0)), 0, 2)]
+	# 围绕面板中心缩放，保证三档均留在窗口内。
+	_panel.pivot_offset = Vector2(425, 239)
+	_panel.scale = Vector2.ONE * factor

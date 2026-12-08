@@ -16,10 +16,12 @@ extends Control
 ##     真实时间 2 帧就过了 0.5 秒，刀痕瞬间消失，截图里一个像素都测不到。
 ##   - 按帧数数：120fps 显示器上快到看不见。
 ##   - delta 累加 + clamp：正常帧率精确还原，掉帧时变慢而不是瞬移。
-const MARK_SEC := 0.40
+const MARK_SEC := 0.36
 const SLASH_SEC := 0.52
 const DELTA_CAP := 0.05        # 单帧最大步进（相当于 20fps）
 
+var static_motion := false
+var reduced_motion := false
 var marker_t := 0.0             # 命中标记剩余量（1 → 0）
 var marker_kill := false        # 这一下是不是击杀
 var marker_head := false        # 这一下是不是爆头（优先级最高，颜色最红）
@@ -103,21 +105,21 @@ func _draw() -> void:
 ## 动态：起手贴着准星、向外扩散并收细，像一圈荡开的冲击波。
 func _draw_marker(c: Vector2) -> void:
 	var prog: float = 1.0 - marker_t
-	var a: float = minf(1.0, marker_t * 3.0) * pow(marker_t, 1.05)
+	var a: float = 1.0 if static_motion else minf(1.0, marker_t * 3.0) * pow(marker_t, 1.05)
 	if a <= 0.01:
 		return
-	var col := Color(1.0, 0.98, 0.94, a)               # 命中：白
+	var col := Color("#F7F3E8", a)                       # 命中：蛋壳白
 	var thick := 1.1
 	var reach := 7.5
 	if marker_kill:
-		col = Color(1.0, 0.34, 0.13, a)                # 击杀：橙红
+		col = Color("#CF3B2F", a)                        # 击杀：梳红
 		thick = 1.3
 		reach = 9.0
 	if marker_head:
-		col = Color(1.0, 0.16, 0.11, a)                # 爆头：亮红
+		col = Color("#DC4A33", a)                        # 爆头：梳红提亮
 		thick = 1.5
 		reach = 10.5
-	var ease: float = 1.0 - pow(1.0 - prog, 2.0)       # 前段扩得快
+	var ease: float = 0.0 if reduced_motion else 1.0 - pow(1.0 - prog, 2.0)       # 前段扩得快
 	# 起点贴着准星内侧（准星线在上下左右，这四条在四个斜角，正好嵌进空隙里不会叠）
 	var inner: float = 8.0 + ease * 13.0
 	var outer: float = inner + reach
@@ -151,6 +153,14 @@ func _draw_marker(c: Vector2) -> void:
 			p0 + tang * (w * 0.5), p1 + tang * (w * 0.55),
 			p1 - tang * (w * 0.55), p0 - tang * (w * 0.5),
 		]), col)
+
+	if marker_kill:
+		# 击杀角标：外圈四个 2×2 铜方块，和「+分」的铜金呼应
+		for i in 4:
+			var ang_k: float = PI * 0.25 + PI * 0.5 * float(i)
+			var dk := Vector2(cos(ang_k), sin(ang_k))
+			draw_rect(Rect2(c + dk * (outer + 3.0) - Vector2.ONE, Vector2(2.0, 2.0)),
+				Color("#FFCC5C", a))
 
 
 # ---------------------------------------------------------------- 刀痕

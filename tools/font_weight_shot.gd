@@ -12,7 +12,7 @@ func _initialize() -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root_ctl.add_child(bg)
 
-	var path := "C:/Windows/Fonts/NotoSansSC-VF.ttf"
+	var path := "res://assets/fonts/NotoSansSC-VF.ttf"
 	var weights := [100.0, 400.0, 700.0, 900.0]
 	for i in weights.size():
 		var f := FontFile.new()

@@ -1,5 +1,7 @@
-# Godot 4 编辑器缓存（可重新生成，不要提交）
+# Godot 4 编辑器缓存与本地状态（可重新生成，不要提交）
 .godot/
+.godot-mcp/
+export_credentials.cfg
 
 # 导出产物
 build/
@@ -7,15 +9,51 @@ build/
 *.pck
 *.zip
 
-# 临时脚本与日志
+# 采景/录屏生成物
+shot_*/
+
+# 临时文件与日志
 *.bak
 *.bak.*
+*.tmp
+*.temp
+*.orig
+*.rej
+*.swp
+*.swo
+*~
 run_log.txt
 u.txt
 *.log
 
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node / 前端工具链
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 编辑器 / IDE 本地配置
+.vscode/
+.idea/
+.vs/
+*.suo
+*.user
+*.code-workspace
+
 # 系统杂项
 Thumbs.db
+ehthumbs.db
 desktop.ini
 .DS_Store
-/.workbuddy
+
+# AI 工具本地状态
+/.workbuddy/
+/.qoder/
+/.claude/

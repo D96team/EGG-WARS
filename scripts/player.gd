@@ -66,6 +66,11 @@ var kick_rate := 11.0       # 相机后推回位速率（1/s）
 var shake_rate := 16.0      # 抖动衰减速率（1/s）
 var view_lean := 0.0        # 行走侧倾（相机 roll）
 
+## 挥刀视角反馈：由 weapon_view 每帧写入。只允许 roll 与 z 位移 ——
+## 两者都不改变 -camera.basis.z 与 aim_dir()，所以不参与任何判定。
+var fx_roll := 0.0
+var fx_push := 0.0
+
 ## 每把枪只覆盖差异项，缺的字段一律用这里兜底；调试时改这里即可
 const RECOIL_DEFAULTS := {
 	"yaw_ratio": 0.09,      # 水平随机偏摆 = 垂直幅度 * yaw_ratio * randf(-1,1)
@@ -111,6 +116,8 @@ func reset_view_state() -> void:
 	bob = 0.0
 	bob_amp = 0.0
 	view_lean = 0.0
+	fx_roll = 0.0
+	fx_push = 0.0
 	spread = SPREAD_IDLE
 	spread_extra = 0.0
 	move_speed01 = 0.0
@@ -261,7 +268,7 @@ func _physics_process(delta: float) -> void:
 
 	rotation.y = yaw                     # 身体（也就是整个世界朝向）跟着视角转
 	camera.position.y = EYE + sin(bob) * 0.035 * bob_amp
-	camera.position.z = kick             # 开火时相机往后一顿，再慢慢推回
+	camera.position.z = kick + fx_push    # 开火时相机往后一顿，再慢慢推回
 	# 抖动用三个不同频率的正弦，避免上下/左右同步摆动
 	var shx: float = shake_amp * sin(shake_t * 1.7)
 	var shy: float = shake_amp * sin(shake_t * 2.3 + 1.1) * 0.6
@@ -270,7 +277,7 @@ func _physics_process(delta: float) -> void:
 	var view_pitch: float = minf(pitch + recoil + recoil_pulse, VIEW_PITCH_MAX)
 	camera.rotation.x = clampf(view_pitch + shx, PITCH_DOWN_LIMIT, VIEW_PITCH_MAX)
 	camera.rotation.y = recoil_yaw + shy
-	camera.rotation.z = sin(bob * 0.5) * 0.006 * bob_amp + view_lean + shz
+	camera.rotation.z = sin(bob * 0.5) * 0.006 * bob_amp + view_lean + shz + fx_roll
 
 
 ## 每帧算一次散布：基础 + 移动 + 空中 + 连射累积

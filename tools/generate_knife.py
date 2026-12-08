@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the EGG WARS v3 knife GLB from the optimized design sheet.
+"""Generate the EGG WARS v5 knife GLB from the optimized design sheet.
 
 All geometry is authored in millimetres in the same holder-local frame as the
 previous knife.glb: X is blade thickness / guard width, Y is blade height,
@@ -8,7 +8,7 @@ Z runs from the blunt tip (-762 mm) to the pommel (-245 mm).
 Outputs:
   assets/dungeon_props/knife.glb          - glTF 2.0 binary, hard-edge low poly
   assets/dungeon_props/knife__albedo.png  - palette sheet (kept in sync)
-  .workbuddy/art/knife_v3_render.png      - depth-buffered orthographic previews
+  .workbuddy/art/knife_v5_render.png      - depth-buffered orthographic previews
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GLB_PATH = os.path.join(ROOT, "assets", "dungeon_props", "knife.glb")
 ALBEDO_PATH = os.path.join(ROOT, "assets", "dungeon_props", "knife__albedo.png")
-PREVIEW_PATH = os.path.join(ROOT, ".workbuddy", "art", "knife_v3_render.png")
+PREVIEW_PATH = os.path.join(ROOT, ".workbuddy", "art", "knife_v5_render.png")
 
 # ---------------------------------------------------------------------------
 # Coordinate frame and key dimensions (mm)
@@ -38,32 +38,38 @@ Z_POMMEL_B = -245.0
 
 # Blade: blunt tip -> guard. Height 18 -> 74 mm, thickness 12 -> 24 mm.
 TIP = {"t": 12.0, "ylo": -127.0, "yhi": -109.4, "bevel": 3.0}
-BASE = {"t": 24.0, "ylo": -156.5, "yhi": -82.4, "bevel": 13.0}
-EDGE_H = 3.0               # 3 mm flat cutting-edge plane
+BASE = {"t": 16.0, "ylo": -156.5, "yhi": -82.4, "bevel": 13.0}
+EDGE_H = 7.5               # 3 mm flat cutting-edge plane
 EDGE_T = 1.5               # half-width of that plane in X
 SPINE_C = 2.0              # 2 mm spine chamfer / highlight
 
-GUARD_W = 166.0            # preserved
-GUARD_H = (BASE["yhi"] - BASE["ylo"]) + 28.0   # 14 mm beyond each blade edge
+GUARD_W = 88.0            # preserved
+GUARD_H = 88.0   # 14 mm beyond each blade edge
 GUARD_Y = (BASE["yhi"] + BASE["ylo"]) / 2.0
 
 COLLAR_W, COLLAR_H = 60.0, 62.0
 GRIP_W, GRIP_H = 56.0, 58.0
 PALM_W, PALM_H = 60.0, 62.0
 RIB_W, RIB_H = 62.0, 64.0   # 3 mm proud of the 56x58 core
-POMMEL_W, POMMEL_H = 64.0, 66.0
+POMMEL_W, POMMEL_H = 60.0, 62.0
 
 # Linear base colours. Flat shades, no gradient: the palette from the sheet.
-MATERIALS = {
-    "main":     ((0.045, 0.052, 0.065), 0.15, 0.72),  # #1B1E24
-    "bevel":    ((0.090, 0.105, 0.130), 0.18, 0.66),  # #2C313A
-    "shadow":   ((0.012, 0.016, 0.024), 0.10, 0.80),  # #101318
-    "bright":   ((0.420, 0.480, 0.560), 0.35, 0.38),  # #AEB9C6
-    "rust":     ((0.100, 0.045, 0.018), 0.10, 0.85),  # #6E4B31
-}
-MAT_ORDER = ["main", "bevel", "shadow", "bright", "rust"]
+def linear_hex(value):
+    return tuple((int(value[i:i+2], 16) / 255.0) ** 2.2 for i in (0, 2, 4))
 
-BY_MAT: dict[str, dict] = {k: {"v": [], "n": [], "i": []} for k in MATERIALS}
+
+# v5 sheet values are explicitly linear RGB; do not apply gamma conversion again.
+MATERIALS = {
+    "main": ((0.259, 0.285, 0.325), 0.15, 0.72),
+    "bevel": ((0.157, 0.177, 0.197), 0.12, 0.78),
+    "wood": ((0.157, 0.066, 0.023), 0.0, 0.92),
+    "bright": ((0.812, 0.836, 0.859), 0.60, 0.32),
+    "stone": ((0.111, 0.127, 0.122), 0.0, 0.92),
+}
+
+MAT_ORDER = ["main", "bevel", "wood", "bright", "stone"]
+
+BY_MAT: dict[str, dict] = {k: {"v": [], "n": [], "i": [], "c": []} for k in MATERIALS}
 
 
 def m(v: float) -> float:
@@ -72,7 +78,13 @@ def m(v: float) -> float:
 
 def emit(mat: str, pts: list[tuple[float, float, float]], tris: list[tuple[int, int, int]]) -> None:
     """Append a hard-edged patch with face normals computed from winding."""
+    if ":" in mat:
+        mat, shade = mat.split(":")
+        shade = float(shade)
+    else:
+        shade = 1.0
     bucket = BY_MAT[mat]
+    bucket["c"].extend([(shade, shade, shade, 1.0)] * len(pts))
     base = len(bucket["v"])
     normals: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0) for _ in pts]
     for a, b, c in tris:
@@ -133,7 +145,7 @@ def octagon(cx: float, cy: float, w: float, h: float, chamfer: float) -> list[tu
     ]
 
 
-def oct_mats(top: str = "bright", bottom: str = "shadow", body: str = "main") -> list[str]:
+def oct_mats(top: str = "bright", bottom: str = "bevel", body: str = "main") -> list[str]:
     # Edge order of octagon(): bottom, BR chamfer, right, TR chamfer,
     # top, TL chamfer, left, BL chamfer.
     return [bottom, body, body, body, top, body, body, body]
@@ -148,15 +160,20 @@ def blade_section(sec: dict) -> list[tuple[float, float]]:
     t, ylo, yhi, bh = sec["t"], sec["ylo"], sec["yhi"], sec["bevel"]
     edge_top = ylo + EDGE_H
     bevel_top = edge_top + bh
-    return [
+    poly = [
         (X0 - EDGE_T, ylo), (X0 + EDGE_T, ylo),
         (X0 + t / 2.0, bevel_top), (X0 + t / 2.0, yhi - SPINE_C),
         (X0 + t / 2.0 - SPINE_C, yhi), (X0 - t / 2.0 + SPINE_C, yhi),
         (X0 - t / 2.0, yhi - SPINE_C), (X0 - t / 2.0, bevel_top),
     ]
+    def between(a, b, t):
+        return tuple(a[i] + (b[i]-a[i])*t for i in range(2))
+    # Split the existing planar bevel; same silhouette and centerline anchors.
+    return poly[:2] + [between(poly[1], poly[2], EDGE_H / (EDGE_H + bh))] + poly[2:] + [between(poly[7], poly[0], 1.0 - EDGE_H / (EDGE_H + bh))]
 
 
-BLADE_EDGE_MATS = ["bright", "bevel", "main", "bright", "main", "bright", "main", "bevel"]
+
+BLADE_EDGE_MATS = ["bright", "bright", "bevel", "main", "bright", "bevel:0.72", "bright", "main", "bevel", "bright"]
 
 # ---------------------------------------------------------------------------
 # Build the knife
@@ -171,45 +188,56 @@ for sx in (-1.0, 1.0):
     x_inner = X0 + sx * (BASE["t"] / 2.0 - 0.2)
     x_outer = X0 + sx * (BASE["t"] / 2.0 + 0.6)
     box(min(x_inner, x_outer), max(x_inner, x_outer),
-        BASE["ylo"] + 1.0, BASE["ylo"] + 23.0, Z_GUARD_F, Z_GUARD_F + 12.0, "shadow")
+        BASE["ylo"] + 1.0, BASE["ylo"] + 23.0, Z_GUARD_F, Z_GUARD_F + 12.0, "bevel:0.55")
 
 # 3. Symmetrical chamfered guard: 166 mm wide, 30 mm thick, 14 mm past each edge.
 guard_poly = octagon(X0, GUARD_Y, GUARD_W, GUARD_H, 8.0)
-extrusion(guard_poly, guard_poly, Z_GUARD_F, Z_GUARD_B,
-          oct_mats("bright", "shadow", "main"), "main", "main")
-box(X0 - GUARD_W / 2.0 + 8.0, X0 + GUARD_W / 2.0 - 8.0,
-    GUARD_Y + GUARD_H / 2.0, GUARD_Y + GUARD_H / 2.0 + 5.0,
-    Z_GUARD_F + 2.0, Z_GUARD_B - 2.0, "bright")
+guard_inset = octagon(X0, GUARD_Y, GUARD_W - 8.0, GUARD_H - 8.0, 8.0)
+extrusion(guard_inset, guard_poly, Z_GUARD_F, Z_GUARD_F + 4.0,
+          ["stone:0.70"] * 8, "stone:0.70", "stone:0.46")
+extrusion(guard_poly, guard_poly, Z_GUARD_F + 4.0, Z_GUARD_B - 4.0,
+          oct_mats("stone:1.18", "stone:0.46", "stone:0.70"), "stone", "stone")
+extrusion(guard_poly, guard_inset, Z_GUARD_B - 4.0, Z_GUARD_B,
+          ["stone:0.70"] * 8, "stone:0.70", "stone:0.46")
+# Top highlight comes from the 1.18 vertex tone, not a protruding ridge.
+
 
 # 4. Collar / ferrule: 20 mm, 60x62 octagon.
 collar_poly = octagon(X0, Y_BLADE, COLLAR_W, COLLAR_H, 7.0)
 extrusion(collar_poly, collar_poly, Z_GUARD_B, Z_COLLAR_B,
-          oct_mats("bright", "shadow", "bevel"), "bevel", "bevel")
+          oct_mats("stone:1.18", "stone:0.46", "stone:0.70"), "stone", "stone")
 
 # 5. Grip: 56x58 octagon with 9 mm chamfers, 60x62 palm swell in the middle.
 grip_poly = octagon(X0, Y_BLADE, GRIP_W, GRIP_H, 9.0)
 extrusion(grip_poly, grip_poly, Z_COLLAR_B, Z_GRIP_B,
-          oct_mats("main", "shadow", "main"), "main", "main")
+          oct_mats("wood:1.45", "wood:0.48", "wood:1.10"), "wood:1.10", "wood:0.48")
 palm_poly = octagon(X0, Y_BLADE, PALM_W, PALM_H, 9.0)
 extrusion(palm_poly, palm_poly, -365.0, -305.0,
-          oct_mats("bevel", "shadow", "bevel"), "bevel", "bevel")
+          oct_mats("wood:1.45", "wood:0.48", "wood:1.10"), "wood:1.10", "wood:0.48")
 
 # 6. Five raised ribs, 6 mm long, 22 mm apart, 3 mm proud of the core.
 for zc in (-385.0, -363.0, -341.0, -319.0, -297.0):
     rib_poly = octagon(X0, Y_BLADE, RIB_W, RIB_H, 10.0)
-    extrusion(rib_poly, rib_poly, zc - 3.0, zc + 3.0,
-              oct_mats("shadow", "shadow", "shadow"), "shadow", "shadow")
+    rib_front = [(x, y) for x, y in rib_poly]
+    for i in range(8):
+        j = (i + 1) % 8
+        x0, y0 = rib_poly[i]
+        x1, y1 = rib_poly[j]
+        za, zb = zc + i * 1.5, zc + (i + 1) * 1.5
+        emit("wood:1.45" if i in (3,4,5) else "wood:0.48", [(m(x0), m(y0), m(za-2)), (m(x1), m(y1), m(zb-2)),
+                        (m(x1), m(y1), m(zb+2)), (m(x0), m(y0), m(za+2))],
+                        [(0,1,2),(0,2,3)])
 
 # 7. Coaxial flared pommel: 64x66, chamfered, 30 mm long.
 pommel_poly = octagon(X0, Y_BLADE, POMMEL_W, POMMEL_H, 10.0)
 extrusion(pommel_poly, pommel_poly, Z_GRIP_B, Z_POMMEL_B,
-          oct_mats("bright", "shadow", "main"), "main", "main")
+          oct_mats("stone:1.18", "stone:0.46", "stone:0.70"), "stone:0.70", "stone:0.46")
 
-# 8. Tiny rust accents (<10% of surface): collar joint and one rib groove.
+# 8. Tiny dark stone nicks (<10% of surface): collar joint and one rib groove.
 box(X0 + 26.0, X0 + 30.0, Y_BLADE + 18.0, Y_BLADE + 21.0,
-    -414.0, -410.0, "rust")
+    -414.0, -410.0, "stone:0.58")
 box(X0 - 30.0, X0 - 26.0, Y_BLADE - 21.0, Y_BLADE - 18.0,
-    -340.0, -336.0, "rust")
+    -340.0, -336.0, "stone:0.58")
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +285,7 @@ apply_overall_rotation()
 # ---------------------------------------------------------------------------
 def build_glb() -> bytes:
     gltf: dict = {
-        "asset": {"generator": "EGG WARS knife v3 generator", "version": "2.0"},
+        "asset": {"generator": "EGG WARS knife v5 generator", "version": "2.0"},
         "extensionsUsed": ["GODOT_single_root"],
         "scene": 0,
         "scenes": [{"nodes": [0]}],
@@ -267,6 +295,9 @@ def build_glb() -> bytes:
         "bufferViews": [],
         "accessors": [],
         "buffers": [],
+        "images": [{"uri": "knife__albedo.png"}],
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
     }
     blob = bytearray()
     prims = []
@@ -286,7 +317,8 @@ def build_glb() -> bytes:
         gltf["materials"].append({
             "name": name,
             "pbrMetallicRoughness": {
-                "baseColorFactor": [colour[0], colour[1], colour[2], 1.0],
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "baseColorTexture": {"index": 0},
                 "metallicFactor": metallic,
                 "roughnessFactor": roughness,
             },
@@ -312,8 +344,32 @@ def build_glb() -> bytes:
         gltf["accessors"].append({"bufferView": iv, "componentType": 5123,
                                   "count": len(bucket["i"]), "type": "SCALAR"})
         a = len(gltf["accessors"]) - 3
+        uv = []
+        for point, normal in zip(bucket["v"], bucket["n"]):
+            dx, dy, dz = (point[i] - PIVOT[i] for i in range(3))
+            ct, st = math.cos(THETA), math.sin(THETA)
+            cp, sp = math.cos(PHI), math.sin(PHI)
+            yy, zz = cp * dy + sp * dz, -sp * dy + cp * dz
+            x, y, z = ct * dx - st * zz + PIVOT[0], yy + PIVOT[1], st * dx + ct * zz + PIVOT[2]
+            if name in ("main", "bevel", "bright"):
+                t = max(0.0, min(1.0, (z - m(Z_TIP)) / m(Z_GUARD_F - Z_TIP)))
+                lo = m(TIP["ylo"] + t * (BASE["ylo"] - TIP["ylo"]))
+                hi = m(TIP["yhi"] + t * (BASE["yhi"] - TIP["yhi"]))
+                u, v = t, (y - lo) / (hi - lo)
+            else:
+                u, v = (z + .445) / .20, (y + .17) / .10
+            u, v = max(.01, min(.99, u)), max(.02, min(.98, v))
+            uv.append((u, (MAT_ORDER.index(name) + v) / len(MAT_ORDER)))
+        uv_view = add_view(b"".join(struct.pack("<ff", *v) for v in uv), 34962)
+        uv_access = len(gltf["accessors"])
+        gltf["accessors"].append({"bufferView": uv_view, "componentType": 5126,
+                                  "count": len(uv), "type": "VEC2"})
+        color_view = add_view(b"".join(struct.pack("<ffff", *v) for v in bucket["c"]), 34962)
+        color_access = len(gltf["accessors"])
+        gltf["accessors"].append({"bufferView": color_view, "componentType": 5126,
+                                  "count": len(bucket["c"]), "type": "VEC4"})
         prims.append({
-            "attributes": {"POSITION": a, "NORMAL": a + 1},
+            "attributes": {"POSITION": a, "NORMAL": a + 1, "TEXCOORD_0": uv_access, "COLOR_0": color_access},
             "indices": a + 2,
             "material": MAT_ORDER.index(name),
             "mode": 4,
@@ -349,14 +405,33 @@ def write_png(path: str, width: int, height: int, rows: list[bytes]) -> None:
 
 
 def write_palette() -> None:
-    swatches = [(0.045, 0.052, 0.065), (0.090, 0.105, 0.130),
-                (0.012, 0.016, 0.024), (0.420, 0.480, 0.560),
-                (0.100, 0.045, 0.018)]
-    row = bytearray()
-    for c in swatches:
-        rgb = tuple(max(0, min(255, round((v ** (1 / 2.2)) * 255))) for v in c)
-        row.extend(bytes(rgb) * 16)
-    write_png(ALBEDO_PATH, 80, 16, [bytes(row)] * 16)
+    import random
+    rng = random.Random(404)
+    width, band = 256, 64
+    rows = []
+    for y in range(band * len(MAT_ORDER)):
+        name = MAT_ORDER[y // band]
+        c = MATERIALS[name][0]
+        row = bytearray()
+        local_y = y % band
+        for x in range(width):
+            shade = 1.0
+            if name == "main":
+                shade += rng.uniform(-.010, .010) + .018 * math.sin(local_y * 1.2)
+                if 37 <= local_y <= 39 and 24 <= x <= 218:
+                    shade *= .55
+                if any(abs(local_y - (start + (x-at)*.35)) < .7 and at <= x <= at+14
+                       for at, start in ((55, 23), (125, 48), (180, 31))):
+                    shade += .20
+                shade *= 1.0 - .14 * max(0, (x-224)/32)
+            elif name == "wood":
+                # Walnut: slow figure along the band + faint fine grain.
+                shade += .07 * math.sin(local_y*.65 + math.sin(x*.065)) + rng.uniform(-.010, .010)
+            # Stone, bevel and edge stay clean; facets supply their tonal structure.
+            for v in c:
+                row.append(round(max(0, min(1, v * shade)) ** (1/2.2) * 255))
+        rows.append(bytes(row))
+    write_png(ALBEDO_PATH, width, band * len(MAT_ORDER), rows)
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +448,7 @@ def read_glb(path: str):
         a = gltf["accessors"][ai]
         v = views[a["bufferView"]]
         off = bin_off + v.get("byteOffset", 0)
-        n, s = a["count"], {"VEC3": 3, "VEC2": 2, "SCALAR": 1}[a["type"]]
+        n, s = a["count"], {"VEC4": 4, "VEC3": 3, "VEC2": 2, "SCALAR": 1}[a["type"]]
         stride = v.get("byteStride", 4 * s)
         return [struct.unpack_from("<" + "f" * s, raw, off + i * stride) for i in range(n)]
 
@@ -387,10 +462,12 @@ def read_glb(path: str):
     for prim in gltf["meshes"][0]["primitives"]:
         pts = read_f32(prim["attributes"]["POSITION"])
         idx = read_u16(prim["indices"])
-        colour = gltf["materials"][prim["material"]]["pbrMetallicRoughness"]["baseColorFactor"][:3]
+        colour = MATERIALS[MAT_ORDER[prim["material"]]][0]
+        colors = read_f32(prim["attributes"]["COLOR_0"])
         for i in range(0, len(idx), 3):
             a, b, c = idx[i:i + 3]
-            tris.append(((pts[a], pts[b], pts[c]), colour))
+            tint = tuple(sum(colors[j][k] for j in (a,b,c))/3 for k in range(3))
+            tris.append(((pts[a], pts[b], pts[c]), tuple(colour[k]*tint[k] for k in range(3))))
     return tris
 
 

@@ -30,7 +30,7 @@ static func panel(ci: CanvasItem, r: Rect2, accent: Color, corners_only: bool = 
 				Color(accent.r, accent.g, accent.b, 0.96))
 
 
-## 可复用体素图标：egg / coin / sun / moon / shield / heart / bullet。
+## 可复用体素图标：egg / coin / sun / moon / pixel_heart / bullet / mouse。
 ## c 为中心点，s 为缩放；只用 draw_*，缩放不糊。
 static func icon(ci: CanvasItem, kind: StringName, c: Vector2, tint: Color, s: float = 1.0) -> void:
 	match kind:
@@ -63,9 +63,9 @@ static func icon(ci: CanvasItem, kind: StringName, c: Vector2, tint: Color, s: f
 		&"moon":
 			# 月牙 = 外圆挖掉一个右移的内圆。两圆交点必须精确闭合，
 			# 否则内外弧互相穿过 → 多边形成自交 → draw_colored_polygon 三角化失败刷错误。
-			var mr: float = 10.0          # 外圆半径 R
-			var mdx: float = 4.0          # 内圆圆心右移量 d
-			var mrin: float = 8.0         # 内圆半径 r
+			var mr: float = 13.0          # 外圆半径 R
+			var mdx: float = 5.0          # 内圆圆心右移量 d
+			var mrin: float = 10.0         # 内圆半径 r
 			# 两圆交点横坐标：x = (R² − r² + d²) / 2d，纵坐标由外圆方程解出
 			var ix: float = (mr * mr - mrin * mrin + mdx * mdx) / (2.0 * mdx)
 			var iy: float = sqrt(maxf(mr * mr - ix * ix, 0.0))
@@ -84,21 +84,9 @@ static func icon(ci: CanvasItem, kind: StringName, c: Vector2, tint: Color, s: f
 				pts.append(Vector2(cos(t2) * mrin + mdx, sin(t2) * mrin))
 			pts.reverse()   # 转成逆时针绕序，避免部分平台三角化告警
 			ci.draw_colored_polygon(_at(pts, c, s), tint)
-		&"shield":
-			ci.draw_colored_polygon(_at(PackedVector2Array([
-				Vector2(0, -11), Vector2(10, -7), Vector2(9, 3), Vector2(0, 11),
-				Vector2(-9, 3), Vector2(-10, -7),
-			]), c, s), tint.darkened(0.28))
-			ci.draw_colored_polygon(_at(PackedVector2Array([
-				Vector2(0, -7), Vector2(6, -4), Vector2(5, 2), Vector2(0, 7),
-				Vector2(-5, 2), Vector2(-6, -4),
-			]), c, s), tint)
-		&"heart":
-			ci.draw_rect(Rect2(c + Vector2(-9, -7) * s, Vector2(7, 7) * s), tint)
-			ci.draw_rect(Rect2(c + Vector2(2, -7) * s, Vector2(7, 7) * s), tint)
-			ci.draw_colored_polygon(_at(PackedVector2Array([
-				Vector2(-9, -3), Vector2(9, -3), Vector2(0, 11),
-			]), c, s), tint)
+		&"pixel_heart":
+			# 刻意忽略 s：像素心形必须落在整数屏幕坐标上，缩放会产生半像素糊边
+			pixel_heart(ci, c, 2.0, tint)
 		&"bullet":
 			ci.draw_rect(Rect2(c + Vector2(-4, -3) * s, Vector2(8, 10) * s), tint.darkened(0.12))
 			ci.draw_rect(Rect2(c + Vector2(-4, -3) * s, Vector2(8, 2) * s), tint.lightened(0.35))
@@ -106,8 +94,49 @@ static func icon(ci: CanvasItem, kind: StringName, c: Vector2, tint: Color, s: f
 				Vector2(-4, -3), Vector2(4, -3), Vector2(0, -10),
 			]), c, s), tint)
 			ci.draw_rect(Rect2(c + Vector2(-5, 6) * s, Vector2(10, 2) * s), tint.darkened(0.35))
+		&"mouse":
+			ci.draw_rect(Rect2(c + Vector2(-5, -7) * s, Vector2(10, 14) * s), tint)
+			ci.draw_rect(Rect2(c + Vector2(-4, -6) * s, Vector2(8, 5) * s), tint.darkened(0.35))
+			ci.draw_rect(Rect2(c + Vector2(-0.5, -6) * s, Vector2(1, 5) * s), tint.darkened(0.55))
+			ci.draw_rect(Rect2(c + Vector2(-0.5, -4) * s, Vector2(1, 2) * s), Color(0.96, 0.94, 0.86))
 		_:
 			ci.draw_rect(Rect2(c - Vector2(3, 3) * s, Vector2(6, 6) * s), tint)
+
+
+## 像素心形：13 列 × 11 行，每格 px。中心 c 落在整数格上，四周硬边。
+## 刻意不走 _at() 的缩放 —— 缩放会产生半像素糊边，像素心形必须硬边。
+## 语义上「血量」不该是护甲，所以用它替掉原来的盾牌。
+const HEART_ROWS := [
+	[[2, 4], [8, 10]],
+	[[1, 5], [7, 11]],
+	[[0, 12]],
+	[[0, 12]],
+	[[0, 12]],
+	[[1, 11]],
+	[[2, 10]],
+	[[3, 9]],
+	[[4, 8]],
+	[[5, 7]],
+	[[6, 6]],
+]
+
+
+static func pixel_heart(ci: CanvasItem, c: Vector2, px: float, tint: Color) -> void:
+	var x0: float = c.x - 6.5 * px
+	var y0: float = c.y - 5.5 * px
+	var shade: Color = tint.darkened(0.30)
+	for r in HEART_ROWS.size():
+		var runs: Array = HEART_ROWS[r]
+		for run in runs:
+			var a: int = int(run[0])
+			var b: int = int(run[1])
+			ci.draw_rect(Rect2(x0 + float(a) * px, y0 + float(r) * px,
+				float(b - a + 1) * px, px), tint)
+		# 每行最右一格压暗一档，作右下的硬边暗面
+		var last: int = int(runs[runs.size() - 1][1])
+		ci.draw_rect(Rect2(x0 + float(last) * px, y0 + float(r) * px, px, px), shade)
+	# 左瓣 2×2 高光
+	ci.draw_rect(Rect2(x0 + 2.0 * px, y0 + 1.0 * px, 2.0 * px, 2.0 * px), tint.lightened(0.55))
 
 
 ## 把一组局部坐标点平移到 c 并按 s 缩放

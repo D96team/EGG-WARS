@@ -25,6 +25,7 @@ var _shell: MeshInstance3D
 var _mat: StandardMaterial3D
 var _light: OmniLight3D
 var _label: Label3D
+var _warned := false
 var _t := 0.0
 var _flash := 0.0          # 被打中时壳亮一下
 var _shake := 0.0          # 被打中时晃一下
@@ -61,7 +62,7 @@ func setup(p_world: Node3D, font: Font) -> void:
 	_label.pixel_size = 0.0042
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_label.double_sided = true
-	_label.outline_size = 14
+	_label.outline_size = 6
 	_label.outline_modulate = Color(0.06, 0.04, 0.02, 0.95)
 	_label.modulate = Color(1.0, 0.88, 0.55)
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -73,14 +74,20 @@ func setup(p_world: Node3D, font: Font) -> void:
 func tick(delta: float) -> void:
 	if done:
 		return
-	_t += delta
+	var main := get_tree().current_scene
+	var motion: int = int(main.get("_motion_mode")) if main != null and "_motion_mode" in main else 0
+	_t += delta if motion == 0 else 0.0
+	if left < 3.0 and not _warned:
+		_warned = true
+		if main != null and main.has_method("_show_tip") and main._captions_enabled:
+			main._show_tip("孵化预警 · 鲨鱼鸡即将破壳", Color("#ff6b4a"), 2.5, 3)
 	left = maxf(0.0, left - delta)
 	_flash = maxf(0.0, _flash - delta * 4.0)
 	_shake = maxf(0.0, _shake - delta * 3.2)
 
 	# 越接近破壳抖得越快、越亮：远处也能一眼看出这颗蛋快炸了
 	var k: float = 1.0 - clampf(left / HATCH_TIME, 0.0, 1.0)
-	var breathe: float = 1.0 + sin(_t * (2.0 + k * 14.0)) * (0.010 + k * 0.022)
+	var breathe: float = 1.0 + sin(_t * PI) * (0.010 + k * 0.022)
 	_shell.scale = Vector3(1.18, 1.30, 1.18) * breathe * (1.0 + _shake * 0.06)
 	_shell.position.x = sin(_t * 46.0) * 0.014 * _shake
 	_shell.position.z = cos(_t * 39.0) * 0.014 * _shake

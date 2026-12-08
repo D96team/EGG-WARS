@@ -2,6 +2,7 @@ extends "res://scripts/main.gd"
 ## 自动验收和采景共用正式游戏逻辑。
 
 var _yaw_before := 0.0
+var knife_mode := false            # 小刀自测/采景：只要 demo_mode 的锁天锁关，不要它的运镜脚本
 var _test_lock_prev := false     # 自动测试注入鼠标位移前存一份 test_lock，测完还原
 var _pitch_before := 0.0
 var auto_t := 0.0
@@ -52,6 +53,16 @@ func _ready() -> void:
 		auto_test = true
 		demo_mode = true
 		call_deferred("_hitfx_preview", "slash")
+	if "--knife-check" in argv:
+		auto_test = true
+		demo_mode = true
+		knife_mode = true
+		call_deferred("_knife_check")
+	if "--knife-swing" in argv:
+		auto_test = true
+		demo_mode = true
+		knife_mode = true
+		call_deferred("_knife_swing_capture")
 	if "--night" in argv:
 		call_deferred("_night_preview")
 	if "--shop" in argv:
@@ -63,7 +74,7 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if auto_test:
+	if auto_test and not knife_mode:
 		_auto_tick(delta)
 	super(delta)
 
@@ -798,9 +809,9 @@ func _hitfx_preview(mode: String) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_clear_all()
-	# 精确等 12 帧再触发：录屏慢的时候 create_timer 会跨十几帧，帧号不可复现。
+	# 精确等 20 帧再触发：刀光要到劈砍段（约 96 ms 后）才出，12 帧太早。
 	# 留足余量，基线帧（3-12）和触发帧（16+）之间不会串。
-	for i in 12:
+	for i in 20:
 		await get_tree().process_frame
 	if mode == "mark":
 		hit_fx.marker(false, false)          # 白色斜线（普通命中）
@@ -820,6 +831,226 @@ func _hitfx_preview(mode: String) -> void:
 		print("[HITFX] slash t=%.2f size=%s" % [hit_fx.slash_t, hit_fx.size])
 
 
+
+
+var _k_strike := -1
+var _k_hit := -1
+
+
+## --knife-check：headless 断言。姿态收势 / 信号时机 / 拖尾样本数 / 刀光留在世界空间 / 命中帧结算。
+func _knife_check() -> void:
+	_start_game()
+	for i in 4:
+		await get_tree().process_frame
+	_clear_all()
+	var fails := PackedStringArray()
+	var wv = weapon_view
+	if wv == null:
+		print("[KNIFE] ===== weapon_view 为空")
+		get_tree().quit(1)
+		return
+	wv.show_weapon("knife")
+	await get_tree().process_frame
+	wv.swing_strike.connect(func(k: int) -> void: _k_strike = k)
+	wv.swing_hit.connect(func(k: int) -> void: _k_hit = k)
+
+	var surfaces := 0
+	var triangles := 0
+	var visible_meshes: Array[Node] = wv.model_root.find_children("*", "MeshInstance3D", true, false)
+
+	for node in visible_meshes:
+		var mesh: Mesh = node.mesh
+		if mesh == null:
+			continue
+		surfaces += mesh.get_surface_count()
+		for surface in mesh.get_surface_count():
+			var arrays := mesh.surface_get_arrays(surface)
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			triangles += indices.size() / 3
+	print("[KNIFE] 武器+手套+手臂：%d 三角面 / %d surfaces（旧版 8）" % [triangles, surfaces])
+	if surfaces > 9 or triangles > 500:
+		fails.append("第一人称模型超出三角面/draw call预算")
+
+	# 正握构图与肤色不能随美术调参退回深色托刀。
+	var idle_transform: Transform3D = wv.idle_xform()
+	var document: Dictionary = wv.motion_document()
+	var idle_frame: Dictionary = document["clips"]["idle"]["frames"][0]
+	if not idle_transform.basis.is_equal_approx(wv.design_basis(Vector3(idle_frame["angles_deg"][0],idle_frame["angles_deg"][1],idle_frame["angles_deg"][2]))):
+		fails.append("待机未使用用户导出的欧拉角")
+	if wv.arm_root.visible:
+		fails.append("v5 一体手臂仍叠加旧 IK 手臂")
+	var hand: MeshInstance3D = wv.model_root.get_node_or_null("KnifeHand")
+	if hand == null or hand.material_override != wv._knife_skin():
+		fails.append("小刀裸手未使用原肤色材质")
+
+	# Authored attack endpoints can differ from idle (notably the thrust's start roll).
+	# Completion must display the separate idle clip instead of a stale attack end.
+	for kind in 3:
+		wv.slash_kind=kind;wv.swing=1.0;wv._process(0.0)
+		var actual: Transform3D=wv.arm_motion.transform*wv.wrist.transform*wv.holder.transform
+		var expected:=idle_transform
+		expected.basis=expected.basis*Basis.from_scale(Vector3.ONE*wv.KNIFE_SCALE)
+		if not actual.is_equal_approx(expected):fails.append("kind %d：攻击结束未显示用户待机"%kind)
+
+	# 2) 每招按 60fps 推完整刀：信号时机 + 拖尾样本数
+	for kind in 3:
+		wv.slash_kind = (kind + 2) % 3          # melee_swing 会 +1
+		_k_strike = -1
+		_k_hit = -1
+		wv.melee_swing()
+		if wv.slash_kind != kind:
+			fails.append("招式循环错位：期望 %d 实得 %d" % [kind, wv.slash_kind])
+		var peak := 0
+		var frames := 0
+		while wv.swing < 1.0 and frames < 200:
+			wv._process(1.0 / 60.0)
+			peak = maxi(peak, wv._t_count)
+			frames += 1
+		if _k_strike != kind:
+			fails.append("kind %d：没收到 swing_strike" % kind)
+		if _k_hit != kind:
+			fails.append("kind %d：没收到 swing_hit" % kind)
+		if peak < 8 or peak > wv.TRAIL_CAP:
+			fails.append("kind %d：拖尾样本数 %d 不在 [8, %d]" % [kind, peak, wv.TRAIL_CAP])
+		print("[KNIFE] kind %d：%d 帧推完，拖尾峰值 %d 样本" % [kind, frames, peak])
+
+	# 3) 刀光必须留在世界空间：转视角不能把它带走
+	if not wv.slash_fx.top_level:
+		fails.append("slash_fx 不是 top_level，刀光会跟着相机转")
+	wv.slash_kind = 2
+	wv.melee_swing()
+	while wv.swing < wv.TRAIL_EMIT1:
+		wv._process(1.0 / 60.0)
+	if wv._t_count < 2:
+		fails.append("劈砍段没采到拖尾样本")
+	else:
+		var head: int = (wv._t_head + wv._t_count - 1) % wv.TRAIL_CAP
+		var world_before: Vector3 = wv._t_out[head]
+		var cam_local_before: Vector3 = wv.global_transform.affine_inverse() * world_before
+		player.yaw += PI * 0.5
+		player.rotation.y = player.yaw
+		await get_tree().process_frame
+		var cam_local_after: Vector3 = wv.global_transform.affine_inverse() * world_before
+		var local_shift := cam_local_before.distance_to(cam_local_after)
+		var world_shift := world_before.distance_to(wv._t_out[head])
+		print("[KNIFE] 转身 90°：样本世界位移 %.4f m，相机空间位移 %.3f m" % [world_shift, local_shift])
+		if world_shift > 0.001:
+			fails.append("转身把刀光的世界坐标改了：%.4f m" % world_shift)
+		if local_shift < 0.30:
+			fails.append("刀光没留在世界里：转身后相机空间位移只有 %.3f m" % local_shift)
+		if not wv.slash_fx.global_transform.is_equal_approx(Transform3D.IDENTITY):
+			fails.append("slash_fx 的 global_transform 不是单位阵")
+
+	# 连招缓存只能在最后 0.18s 开启，并且切枪会清理。
+	wv.swing = 0.1
+	wv.queue_melee()
+	if wv.take_melee_buffer():
+		fails.append("起手阶段错误接受连招缓存")
+	wv.swing = 0.6
+	wv.queue_melee()
+	if not wv.take_melee_buffer() or wv.take_melee_buffer():
+		fails.append("连招缓存丢失或重复消费")
+	wv.queue_melee()
+	wv.show_weapon("pistol")
+	if wv.take_melee_buffer() or not wv.wrist.transform.is_equal_approx(Transform3D.IDENTITY):
+		fails.append("切枪未清理小刀分层变换/缓存")
+	wv.show_weapon("knife")
+	for kind in 3:
+		var hit_ms: float = wv.swing_hit_s(kind) * wv.SWING_SEC * 1000.0
+		if hit_ms < 70.0 or hit_ms > 90.0:
+			fails.append("命中帧超出 70–90ms")
+	wv.melee_swing()
+	wv._process(0.08)
+	var chain: Transform3D = wv.arm_motion.transform * wv.wrist.transform * wv.holder.transform
+	var expected: Transform3D = wv.swing_xform(wv.swing, wv.slash_kind)
+	if chain.origin.distance_to(expected.origin) > 0.001:
+		fails.append("手腕/前臂分层后握柄支点偏离")
+
+	var live_hand := wv.model_root.get_node("KnifeHand") as MeshInstance3D
+	var grip_camera: Vector3 = wv.to_local(wv.holder.to_global(wv.KNIFE_GRIP_MODEL))
+	var hand_grip: Vector3 = wv.to_local(live_hand.to_global(wv.knife_hand_grip_local()))
+	var forearm_end: Vector3 = wv.to_local(live_hand.to_global(Vector3(0.0, wv.KNIFE_HAND_SIZE.y * 0.5, 0.0)))
+	if grip_camera.distance_to(hand_grip) > 0.001:
+		fails.append("手臂握持端未连接刀柄")
+	if not live_hand.transform.is_equal_approx(Transform3D(Basis.IDENTITY, wv.KNIFE_HAND_CENTER)):
+		fails.append("手臂未与刀共用查看器装配关系")
+
+	# 4) 伤害必须在命中帧才结算：点击瞬间不结算，推到命中帧才结算
+	_clear_all()
+	_switch_slot(1)
+	wv.show_weapon("knife")
+	await get_tree().process_frame
+	var tc = ChickenScript.new()
+	add_child(tc)
+	tc.setup(world, player, false, false)
+	tc.position = Vector3(player.position.x, 0.0, player.position.z) \
+		- player.camera.global_transform.basis.z * 1.2
+	tc.hp = 25
+	tc.max_hp = 25
+	tc.died.connect(_on_chicken_died)
+	chickens.append(tc)
+	if chickens.is_empty():
+		fails.append("没能生成测试鸡")
+	else:
+		var c = chickens[0]
+		c.hp = 25
+		fire_cd = 0.0
+		_try_fire()
+		if not _melee_pending:
+			fails.append("点击后没有挂起近战结算")
+		if not c.alive:
+			fails.append("伤害在点击瞬间就结算了（应该在劈砍命中帧）")
+		var guard := 0
+		while _melee_pending and guard < 200:
+			wv._process(1.0 / 60.0)
+			guard += 1
+		if c.alive:
+			fails.append("推到命中帧后鸡还没死")
+		print("[KNIFE] 命中帧结算：点击后 %d 帧击杀" % guard)
+
+	if fails.is_empty():
+		print("[KNIFE] ===== 全部通过")
+	else:
+		for f in fails:
+			print("[KNIFE] 失败：", f)
+		print("[KNIFE] ===== %d 项失败" % fails.size())
+	preload("res://scripts/check_exit.gd").finish(get_tree(), self, 0 if fails.is_empty() else 1)
+
+
+## --knife-swing：采景用。三招依次触发并打印拖尾样本数；第四刀挥到一半转身 90°，
+## 让录屏里能直接看到刀光留在原地而不是跟着视角走。
+func _knife_swing_capture() -> void:
+	_start_game()
+	for i in 4:
+		await get_tree().process_frame
+	_clear_all()
+	_switch_slot(1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	weapon_view.show_weapon("knife")
+	await get_tree().process_frame
+	# 先留 0.75 秒待机，再以真实 0.40 秒间隔录五连击。
+	for f in 45:
+		await get_tree().process_frame
+	for i in 5:
+		weapon_view.melee_swing()
+		var peak := 0
+		for f in 24:
+			await get_tree().process_frame
+			peak = maxi(peak, weapon_view._t_count)
+		print("[KNIFE] 第 %d 刀 kind=%d 拖尾峰值 %d 样本" % [i + 1, weapon_view.slash_kind, peak])
+	# 第四刀：挥到劈砍段中段再转身，刀光应该留在原地
+	weapon_view.melee_swing()
+	for f in 10:
+		await get_tree().process_frame
+	var head: int = (weapon_view._t_head + weapon_view._t_count - 1) % weapon_view.TRAIL_CAP
+	var before: Vector3 = weapon_view._t_out[head]
+	player.yaw += PI * 0.5
+	player.rotation.y = player.yaw
+	for f in 30:
+		await get_tree().process_frame
+	print("[KNIFE] 第 4 刀 kind=%d 转身 90°：头部样本世界位移 %.4f m" % [
+		weapon_view.slash_kind, before.distance_to(weapon_view._t_out[head])])
 
 
 ## 采景用：把 3 只鸡丢到玩家正前方，检查隔墙轮廓到底有没有画出来
@@ -1583,7 +1814,7 @@ func _auto_tick(delta: float) -> void:
 			if lb.visible:
 				vis_pop += 1
 				pop_x0 = minf(pop_x0, lb.position.x)
-		print("[AUTO] 左上角加分：池=%d 当前=%d 可见=%d 起始x=%.0f（应 8 / 2 / 2 / 约 190）" % [
+		print("[AUTO] 左上角加分：池=%d 当前=%d 可见=%d 起始x=%.0f（应 8 / 2 / 2 / 约 218）" % [
 			_pop_pool.size(), _pop_active.size(), vis_pop, pop_x0])
 		var test_egg = null
 		if eggs.is_empty():
@@ -1868,5 +2099,3 @@ func _eggs_near(pos: Vector3, r: float) -> int:
 		if Vector2(e.position.x - pos.x, e.position.z - pos.z).length() < r:
 			n += 1
 	return n
-
-

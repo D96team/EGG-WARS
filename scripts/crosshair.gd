@@ -10,6 +10,7 @@ extends Control
 ##
 ## 全部用 draw_colored_polygon 画：Compatibility 渲染器下 draw_line 画细线会退化。
 
+var show_dot := true
 var spread := 0.004                 # 当前散布（弧度），由 player.gd 每帧写入
 var tint := Color(1, 1, 1, 0.92)    # 横线和线
 var dot_color := Color(1, 1, 1, 0.95)
@@ -79,6 +80,8 @@ func _draw() -> void:
 	#   外层：极淡的柔光 —— 暗背景里显得圆润、像微微发光
 	#   中层：半透明暗底 —— 亮背景（白墙、白鸡）上把白点「托」出来，不然会糊进去
 	#   核心：2×2 纯白
+	if not show_dot:
+		return
 	draw_circle(c, dot_glow, Color(dot_color.r, dot_color.g, dot_color.b, 0.22), true, -1.0, true)
 	draw_rect(Rect2(c - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), Color(0.0, 0.0, 0.0, 0.45))
 	draw_rect(Rect2(c - Vector2(dot_core, dot_core), Vector2(dot_core * 2.0, dot_core * 2.0)), dot_color)

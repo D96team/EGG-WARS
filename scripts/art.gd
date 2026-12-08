@@ -38,6 +38,38 @@ static func mat(tex: Texture2D = null, color: Color = Color.WHITE) -> StandardMa
 	return m
 
 
+## 材质语义：石材保持哑光，金属恢复高光，蛋壳柔和反射。
+static func metal(tex: Texture2D = null, color: Color = Color.WHITE) -> StandardMaterial3D:
+	var m := mat(tex, color)
+	m.roughness = 0.44
+	m.metallic = 0.65
+	m.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	return m
+
+
+static func organic(m: StandardMaterial3D, glow: float = 0.0) -> void:
+	m.roughness = 0.62
+	m.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	m.metallic_specular = 0.25
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = Color(1.0, 0.84, 0.57)
+		m.emission_energy_multiplier = glow
+
+
+static var _outline: StandardMaterial3D
+
+static func outline_material() -> StandardMaterial3D:
+	if _outline == null:
+		_outline = StandardMaterial3D.new()
+		_outline.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_outline.cull_mode = BaseMaterial3D.CULL_FRONT
+		_outline.grow = true
+		_outline.grow_amount = 0.018
+		_outline.albedo_color = Color(0.68, 0.83, 0.88)
+	return _outline
+
+
 # ---------------------------------------------------------------- 体素方块
 const _FACES := [
 	# 每个面 4 个顶点（逆时针从外部看）
@@ -105,3 +137,50 @@ static func box_mesh(size: Vector3, material: Material) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	st.commit(mesh)
 	return mesh
+
+
+static var _weapon_mats: Dictionary = {}
+static func weapon_material(kind: String) -> StandardMaterial3D:
+	if not _weapon_mats.has(kind):
+		var wood := kind.contains("wood")
+		var brass := kind.contains("brass")
+		var base := Color("#946136") if wood else (Color("#b8862f") if brass else Color("#8a9099"))
+		var tex := pixel_texture("weapon_" + kind, base, [base.lightened(0.1), base.darkened(0.08)], base.lightened(0.20))
+		var material := mat(tex) if wood else metal(tex)
+		if not wood:
+			material.metallic = 0.45
+		_weapon_mats[kind] = material
+	return _weapon_mats[kind]
+
+
+static var _contact: StandardMaterial3D
+static func contact_shadow() -> StandardMaterial3D:
+	if _contact == null:
+		_contact = mat()
+		_contact.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_contact.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_contact.albedo_color = Color(0.025, 0.02, 0.015, 0.28)
+		_contact.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _contact
+
+
+static func dorsal_fin(material: Material) -> ArrayMesh:
+	var points := [Vector3(-0.07, 0.02, 0.25), Vector3(-0.07, 0.88, -0.22), Vector3(-0.07, 0.02, -0.55),
+		Vector3(0.07, 0.02, 0.25), Vector3(0.07, 0.88, -0.22), Vector3(0.07, 0.02, -0.55)]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center := Vector3(0, 0.31, -0.17)
+	for face in [[0, 1, 2], [3, 5, 4], [0, 3, 4], [0, 4, 1], [1, 4, 5], [1, 5, 2], [2, 5, 3], [2, 3, 0]]:
+		var a: Vector3 = points[face[0]]
+		var b: Vector3 = points[face[1]]
+		var c: Vector3 = points[face[2]]
+		if (b - a).cross(c - a).dot((a + b + c) / 3.0 - center) > 0:
+			var swap := b
+			b = c
+			c = swap
+		for point in [a, b, c]:
+			st.set_uv(Vector2(point.z, point.y))
+			st.add_vertex(point)
+	st.generate_normals()
+	st.set_material(material)
+	return st.commit()

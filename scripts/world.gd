@@ -1,4 +1,6 @@
 extends Node3D
+
+const UIFonts := preload("res://scripts/ui/ui_fonts.gd")
 ## ROOM-8 · 密闭空间 —— 固定关卡：8 个房间 + 7 条通道
 ## 布局按 roguelike-3d-map.html 还原：中央公园广场（枢纽/出生点）+ 南/北/东/西 四条支路，
 ## 每条支路「空旷战场 → 迷宫」，南支路只有一段密集废墟。
@@ -473,7 +475,7 @@ func _build_alley_geometry() -> void:
 		# 灯挂在巷口内侧：既能照亮整条巷子，又从巷口往房间里漏出一小片暖光堤
 		lamp.position = base + dir_s * (half - 0.5) + dir_t * (half - ALLEY_W * 0.5) + Vector3(0, 2.2, 0)
 		lamp.light_color = Color(1.0, 0.78, 0.48)
-		lamp.light_energy = 2.0
+		lamp.light_energy = 2.3
 		lamp.omni_range = 5.5
 		lamp.omni_attenuation = 0.9
 		lamp.shadow_enabled = false
@@ -782,7 +784,7 @@ func _build_floor() -> void:
 			if fm is StandardMaterial3D:
 				var sm: StandardMaterial3D = fm
 				sm.cull_mode = BaseMaterial3D.CULL_DISABLED   # 双面：避免法线朝下时整片地面消失
-				sm.albedo_color = Color(0.64, 0.66, 0.70)      # 压暗，贴合深黑地牢色调（雾减弱后地面要靠自身反照率撑住可读性）
+				sm.albedo_color = Color(0.768, 0.792, 0.84)      # 压暗，贴合深黑地牢色调（雾减弱后地面要靠自身反照率撑住可读性）
 		add_child(inst)
 	else:
 		var ground := MeshInstance3D.new()
@@ -952,10 +954,15 @@ func _wall_material() -> Material:
 	mat.albedo_texture = alb if alb != null else _make_brick_texture()
 	# 贴图本身偏暗（平均 0.24），再乘 0.40 只剩 0.019 线性亮度 —— 以前是靠雾色把墙"糊亮"的，
 	# 所以一减弱雾，墙立刻全黑。这里把色调提到 0.74，让砖纹靠顶灯/日光自己亮起来。
-	mat.albedo_color = Color(0.74, 0.75, 0.79)
+	mat.albedo_color = Color(0.82, 0.83, 0.86)
 	# 完全哑光：之前留了一点高光，掠射角会映出天空的亮蓝，墙面像蒙了层玻璃/塑料，
 	# 看上去就是"半透明的"。石头不该有镜面反射。
-	mat.roughness = 1.0
+	mat.roughness = 0.95
+	mat.roughness_texture = load("res://assets/dungeon_wall/wall_roughness.png")
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.ao_enabled = true
+	mat.ao_texture = load("res://assets/dungeon_wall/wall_ao.png")
+	mat.ao_light_affect = 0.15
 	mat.metallic = 0.0
 	mat.metallic_specular = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_BACK
@@ -1136,8 +1143,8 @@ func _build_room_rings() -> void:
 		var col: Color = r["color"]
 		var radius: float = float(mini(rect.size.x, rect.size.y)) * CELL * 0.5
 		if kind == "hub":
-			_ring(c, radius * 0.30, radius * 0.32, col, 0.30)
-			_ring(c, radius * 0.56, radius * 0.575, col, 0.16)
+			_ring(c, radius * 0.30, radius * 0.32, col, 0.10)
+			_ring(c, radius * 0.56, radius * 0.575, col, 0.10)
 		else:
 			_ring(c, radius * 0.42, radius * 0.44, col, 0.26)
 			_ring(c, radius * 0.66, radius * 0.675, col, 0.13)
@@ -1232,7 +1239,13 @@ func _build_shop() -> void:
 	node.add_child(cn)
 
 	# ---- 招牌：木板 + 三颗发光的「金币」----
+	var bracket := Art.metal(null, Color("#53545a"))
+	var rope := Art.mat(null, Color("#a58b62"))
 	var board := Art.build_voxel_mesh([
+		{"c": Vector3(-1.12, 2.34, -1.33), "s": Vector3(0.10, 0.68, 0.07), "m": bracket},
+		{"c": Vector3(1.12, 2.34, -1.33), "s": Vector3(0.10, 0.68, 0.07), "m": bracket},
+		{"c": Vector3(-0.95, 2.81, -1.40), "s": Vector3(0.04, 0.35, 0.04), "m": rope},
+		{"c": Vector3(0.95, 2.81, -1.40), "s": Vector3(0.04, 0.35, 0.04), "m": rope},
 		{"c": Vector3(0, 2.34, -1.40), "s": Vector3(2.5, 0.66, 0.10), "m": wood},
 		{"c": Vector3(0, 2.66, -1.40), "s": Vector3(2.62, 0.08, 0.14), "m": wood_dark},
 		{"c": Vector3(0, 2.02, -1.40), "s": Vector3(2.62, 0.08, 0.14), "m": wood_dark},
@@ -1367,8 +1380,8 @@ func _build_shop() -> void:
 ##   radius 瞄准球半径
 func _build_shelf(shop_node: Node3D, wood: Material, wood_dark: Material) -> void:
 	shop_items.clear()
-	var iron := Art.mat(null, Color("#2b2c33"))
-	var iron_hi := Art.mat(null, Color("#4a4c56"))
+	var iron := Art.metal(null, Color("#2b2c33"))
+	var iron_hi := Art.metal(null, Color("#4a4c56"))
 
 	# 两块板：左低（1.16 台面上）右高（垫一个木箱），后沿各一块薄挡板
 	var boards := Art.build_voxel_mesh([
@@ -1483,7 +1496,7 @@ func _shelf_add(shop_node: Node3D, kind: String, price: int, at: Vector3, radius
 	lb.pixel_size = 0.0042
 	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lb.double_sided = true
-	lb.outline_size = 14
+	lb.outline_size = 6
 	lb.outline_modulate = Color(0.06, 0.04, 0.02, 0.95)
 	lb.modulate = Color(1.0, 0.87, 0.44)
 	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1509,21 +1522,7 @@ func _shelf_add(shop_node: Node3D, kind: String, price: int, at: Vector3, radius
 
 
 func _shop_font() -> Font:
-	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray([
-		"Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "DengXian",
-		"PingFang SC", "Noto Sans CJK SC",
-	])
-	sf.allow_system_fallback = true
-	if sf.get_string_size("平底锅", HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x > 0.0:
-		return sf
-	for path in ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/simhei.ttf"]:
-		if FileAccess.file_exists(path):
-			var ff := FontFile.new()
-			if ff.load_dynamic_font(path) == OK:
-				return ff
-	return ThemeDB.fallback_font
-
+	return UIFonts.get_font(700)
 
 ## 每帧（只在玩家靠近摊位时调）：骷髅转头看你，货轻轻浮/转
 func shop_tick(delta: float, p: Vector3) -> void:
@@ -1675,7 +1674,7 @@ func _station_add_item(station: Node3D, kind: String, at: Vector3, radius: float
 	lb.double_sided = true
 	lb.no_depth_test = true              # 别让罐体/背板把字挡掉一半
 	lb.render_priority = 2
-	lb.outline_size = 14
+	lb.outline_size = 6
 	lb.outline_modulate = Color(0.04, 0.07, 0.05, 0.95)
 	lb.modulate = Color(0.80, 1.0, 0.86)
 	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1697,9 +1696,9 @@ func _station_add_item(station: Node3D, kind: String, at: Vector3, radius: float
 
 ## 基因提取站：中间的玻璃萃取罐 + 左侧孵化舱（宠物）+ 右侧药剂架。
 func _build_gene_station(node: Node3D) -> void:
-	var metal := Art.mat(Art.pixel_texture("gene_metal",
+	var metal := Art.metal(Art.pixel_texture("gene_metal",
 		Color("#3a4550"), [Color("#46525e"), Color("#2f3942"), Color("#515e6a")], Color("#222a31")))
-	var metal_hi := Art.mat(null, Color("#6b7884"))
+	var metal_hi := Art.metal(null, Color("#6b7884"))
 	var dark := Art.mat(null, Color("#1b2026"))
 	var glass := StandardMaterial3D.new()
 	glass.albedo_color = Color(0.36, 0.96, 0.72, 0.20)
@@ -1794,9 +1793,9 @@ func _build_gene_station(node: Node3D) -> void:
 
 ## 装备兑换站：铁柜台 + 背板 + 挂在板上的鲨鱼榴弹（后面加武器只需再挂一件）。
 func _build_gear_station(node: Node3D) -> void:
-	var metal := Art.mat(Art.pixel_texture("gear_metal",
+	var metal := Art.metal(Art.pixel_texture("gear_metal",
 		Color("#463c36"), [Color("#544840"), Color("#3a312c"), Color("#5f5249")], Color("#2a2320")))
-	var metal_hi := Art.mat(null, Color("#8a7768"))
+	var metal_hi := Art.metal(null, Color("#8a7768"))
 	var dark := Art.mat(null, Color("#1d1a19"))
 	var orange := StandardMaterial3D.new()
 	orange.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1892,8 +1891,8 @@ func spawn_oven() -> void:
 	var stone := Art.mat(Art.pixel_texture("oven_stone",
 		Color("#5a5a60"), [Color("#67676e"), Color("#4e4e54"), Color("#727277")], Color("#3b3b41")))
 	var soot := Art.mat(null, Color("#22232a"))
-	var iron := Art.mat(null, Color("#2b2c33"))
-	var iron_hi := Art.mat(null, Color("#4a4c56"))
+	var iron := Art.metal(null, Color("#2b2c33"))
+	var iron_hi := Art.metal(null, Color("#4a4c56"))
 
 	var body_mesh := Art.build_voxel_mesh([
 		{"c": Vector3(0, 0.55, 0), "s": Vector3(1.55, 1.10, 1.45), "m": stone},
@@ -2004,6 +2003,8 @@ func _build_oven_table(parent: Node3D) -> void:
 	var top := MeshInstance3D.new()
 	top.mesh = Art.build_voxel_mesh([
 		{"c": Vector3(0, 0.86, 0), "s": Vector3(0.90, 0.10, 0.68), "m": wood},
+		{"c": Vector3(-0.20, 0.912, 0), "s": Vector3(0.012, 0.004, 0.62), "m": wood_dark},
+		{"c": Vector3(0.20, 0.912, 0), "s": Vector3(0.012, 0.004, 0.62), "m": wood_dark},
 		{"c": Vector3(0, 0.805, 0.30), "s": Vector3(0.94, 0.06, 0.05), "m": wood_dark},   # 前沿压条
 	])
 	top.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -2137,10 +2138,7 @@ func table_clear() -> void:
 # ---------------------------------------------------------------- 广场中央喷泉
 func _build_fountain() -> void:
 	var c := _rect_center_world(CENTER_ROOM)
-	var stone := StandardMaterial3D.new()
-	stone.albedo_color = Color(0.20, 0.22, 0.26)
-	stone.roughness = 0.92
-	stone.metallic = 0.08
+	var stone := Art.mat(Art.pixel_texture("fountain_stone", Color("#6e6a63"), [Color("#827c70"), Color("#625f59")], Color("#4c4943")))
 
 	var base := MeshInstance3D.new()
 	var bm := CylinderMesh.new()
@@ -2160,14 +2158,23 @@ func _build_fountain() -> void:
 	wm.bottom_radius = 2.18
 	wm.height = 0.12
 	wm.radial_segments = 16
-	var wmat := StandardMaterial3D.new()
-	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	wmat.albedo_color = Color(0.31, 0.90, 0.85, 0.5)
-	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var wmat := Art.mat(null, Color("#527c77"))
+	Art.organic(wmat, 0.025)
+	wmat.roughness = 0.40
 	water.mesh = wm
 	water.material_override = wmat
 	water.position = Vector3(c.x, 0.96, c.z)
 	add_child(water)
+	var lip := MeshInstance3D.new()
+	var lip_mesh := TorusMesh.new()
+	lip_mesh.inner_radius = 2.20
+	lip_mesh.outer_radius = 2.43
+	lip_mesh.rings = 16
+	lip_mesh.ring_segments = 4
+	lip.mesh = lip_mesh
+	lip.material_override = Art.metal(null, Color("#aa8148"))
+	lip.position = Vector3(c.x, 0.94, c.z)
+	add_child(lip)
 
 	var pillar := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
@@ -2319,7 +2326,7 @@ func _build_nest_huts() -> void:
 			var lamp := OmniLight3D.new()
 			lamp.position = Vector3(center.x, HUT_H - 0.35, center.z)
 			lamp.light_color = Color(1.0, 0.86, 0.62)
-			lamp.light_energy = 2.0
+			lamp.light_energy = 2.3
 			lamp.omni_range = 7.5
 			lamp.omni_attenuation = 0.85
 			lamp.shadow_enabled = false
@@ -2430,7 +2437,7 @@ func _make_door(cc: Vector2, axis: Vector3, width: float, out: Vector3) -> void:
 
 	var stone := _door_material(Color(0.19, 0.20, 0.26))
 	stone.uv1_scale = Vector3(2.8, 2.8, 2.8)      # 砖纹比墙大一号，一眼能分出这是门不是墙
-	var trim := _door_material(Color(0.58, 0.58, 0.70))
+	var trim := Art.metal(null, Color("#997d53"))
 	var dark := _door_material(Color(0.17, 0.17, 0.23))
 	dark.uv1_scale = Vector3(2.8, 2.8, 2.8)
 	var rune := StandardMaterial3D.new()
@@ -2499,6 +2506,13 @@ func _make_door(cc: Vector2, axis: Vector3, width: float, out: Vector3) -> void:
 		g.position = Vector3(-side * (width * 0.25 - 0.06), DOOR_H * 0.52, 0.0)
 		leaf.add_child(g)
 
+		var studs: Array = []
+		for x in [-half * 0.35, half * 0.35]:
+			for y in [DOOR_H * 0.16, DOOR_H * 0.84]:
+				studs.append({"c": Vector3(x, y, DOOR_THICK * 0.5 + 0.09), "s": Vector3(0.10, 0.10, 0.08), "m": trim})
+		var bolts := MeshInstance3D.new()
+		bolts.mesh = Art.build_voxel_mesh(studs)
+		leaf.add_child(bolts)
 		leaves.append(leaf)
 
 	# 过梁：门顶到天花板之间整块石头，不漏光也不露缝
